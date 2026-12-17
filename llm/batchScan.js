@@ -20,7 +20,7 @@ import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 //   7. Runs once — non-compounding
 // =============================================================================
 
-import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.3.69';
+import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.3.88';
 import { chatHasData, getChatData, setChatData, setAllChatData } from '../data/storage.js';
 import { getSettingContext, getCalendarConfig, getSeasonConfig, getStartDate, saveStartDate, getEraPin } from '../data/worldState.js';
 import { computeDeterministicDate, dayOfYearFor, parseCurrentCalendarDate, daysBetweenCalendarDates, startWeekdayForAnchor, calendarMonthLayoutFor, extractYearFromText } from '../lib/calendarMath.js';
@@ -742,7 +742,7 @@ export async function runBatchScan() {
             const { getHiddenIntentionsConfig } = await import('../settings.js');
             if (getHiddenIntentionsConfig().enabled !== false) {
                 const { buildAliasRegistry } = await import('../data/aliasRegistry.js');
-                const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js');
+                const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js?v=1.3.88');
                 const registry = buildAliasRegistry(chatId);
                 const actors = registry.allEntities()
                     .filter(entity => (entity.kinds || []).includes('character'))
@@ -765,7 +765,7 @@ export async function runBatchScan() {
         // If the scanner is in warmup phase, this transitions it to cadence
         // immediately without requiring the warmup floor to be reached first.
         try {
-            const { notifyBatchScanComplete } = await import('./scanner.js?v=1.3.69');
+            const { notifyBatchScanComplete } = await import('./scanner.js?v=1.3.88');
             notifyBatchScanComplete();
         } catch (e) { /* non-fatal — scanner may not be running */ }
 

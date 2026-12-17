@@ -41,7 +41,7 @@ const MODULE_NAME = 'nwst';
 
 /** Runtime revision used to distinguish a genuinely current initialization
  * from a completed promise left behind by an older hot-loaded build. */
-const RUNTIME_REVISION = '1.3.69';
+const RUNTIME_REVISION = '1.3.88';
 
 /** Human-readable name shown in toasts and logs. */
 const MODULE_NAME_FANCY = 'Narrative World State Tracker';
@@ -106,7 +106,7 @@ function getChatId() {
 }
 
 // Re-export utils for modules that import from index.js directly
-export { nwstToast, getChatId } from './utils.js';
+export { nwstToast, getChatId } from './utils.js?v=1.3.88';
 export { MODULE_NAME };
 
 // ── Default settings (global, NOT per-chat) ────────────────────────────────
@@ -550,11 +550,11 @@ function wireEnableToggle() {
 
         if (enabled) {
             debug('Extension enabled — starting scanner.');
-            const { startScanner } = await import('./llm/scanner.js?v=1.3.69');
+            const { startScanner } = await import('./llm/scanner.js?v=1.3.88');
             startScanner();
         } else {
             debug('Extension disabled — stopping scanner.');
-            const { stopScanner } = await import('./llm/scanner.js?v=1.3.69');
+            const { stopScanner } = await import('./llm/scanner.js?v=1.3.88');
             stopScanner();
         }
 
@@ -575,12 +575,12 @@ function wireEnableToggle() {
 
         if (getSetting('scanPaused')) {
             debug('Scanning paused — freezing cadence and stopping scanner.');
-            const { freezeScannerCadence, stopScanner } = await import('./llm/scanner.js?v=1.3.69');
+            const { freezeScannerCadence, stopScanner } = await import('./llm/scanner.js?v=1.3.88');
             await freezeScannerCadence();
             stopScanner();
         } else {
             debug('Scanning resumed — restoring frozen cadence and starting scanner.');
-            const { resumeScannerCadence, startScanner } = await import('./llm/scanner.js?v=1.3.69');
+            const { resumeScannerCadence, startScanner } = await import('./llm/scanner.js?v=1.3.88');
             await resumeScannerCadence();
             startScanner();
         }
@@ -716,7 +716,7 @@ async function onChatChanged() {
                 log(`Secret knowledge integrity repair: ${repairedSecrets} secret(s) normalized.`);
             }
 
-            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js');
+            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.88');
             const purgedPcIntentions = await purgeUserCharacterIntentions(chatId);
             if (purgedPcIntentions > 0) {
                 log(`Hidden Intentions integrity repair: removed ${purgedPcIntentions} user-character record(s).`);
@@ -747,12 +747,12 @@ async function onChatChanged() {
     // chat's cadence on entry so messages written here while paused cannot
     // consume its main/sidecar/warmup/Hidden Intentions countdowns.
     if (getSetting('enabled') && !getSetting('scanPaused')) {
-        import('./llm/scanner.js?v=1.3.69').then(({ restartScanner }) => {
+        import('./llm/scanner.js?v=1.3.88').then(({ restartScanner }) => {
             restartScanner();
         });
     } else if (getSetting('enabled') && getSetting('scanPaused')) {
         try {
-            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.69');
+            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.88');
             await freezeScannerCadence();
         } catch (e) {
             console.warn('[NWST] Could not freeze cadence for paused chat (non-fatal):', e);
@@ -784,7 +784,18 @@ async function initOnce() {
     // 1. Initialize settings
     initSettings();
 
-    // 2. Run one-time migrations for the currently open chat (if needed)
+    // 2. Register prompt injection before any migration/UI await. SillyTavern
+    // can allow Send as soon as APP_READY fires, so WORLD STATE must already
+    // have an injection hook even if startup migrations are still settling.
+    try {
+        const { registerPromptInjection } = await import('./inject/promptInjector.js');
+        registerPromptInjection();
+        log('Prompt injection registered before startup migrations.');
+    } catch (err) {
+        console.warn('[NWST] Failed to register prompt injection:', err);
+    }
+
+    // 3. Run one-time migrations for the currently open chat (if needed)
     //    This handles the case where the user opens ST with a chat already active
     try {
         const { chatId } = SillyTavern.getContext();
@@ -821,7 +832,7 @@ async function initOnce() {
             if (repairedSecrets > 0) log(`Secret knowledge integrity repair: ${repairedSecrets} secret(s) normalized.`);
 
 
-            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js');
+            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.88');
             const purgedPcIntentions = await purgeUserCharacterIntentions(chatId);
             if (purgedPcIntentions > 0) log(`Hidden Intentions integrity repair: removed ${purgedPcIntentions} user-character record(s).`);
         }
@@ -850,20 +861,10 @@ async function initOnce() {
     updateStatusLabel();
     updatePauseButton();
 
-    // 6. Register prompt injection with ST's extension prompt system
-    //     This ensures the world state block is injected into every LLM prompt.
-    try {
-        const { registerPromptInjection } = await import('./inject/promptInjector.js');
-        registerPromptInjection();
-        log('Prompt injection registered.');
-    } catch (err) {
-        console.warn('[NWST] Failed to register prompt injection:', err);
-    }
-
     // 7. Start background scanner if extension is enabled
     if (getSetting('enabled') && !getSetting('scanPaused')) {
         try {
-            const { startScanner } = await import('./llm/scanner.js?v=1.3.69');
+            const { startScanner } = await import('./llm/scanner.js?v=1.3.88');
             startScanner();
             log('Background scanner started.');
         } catch (err) {
@@ -871,7 +872,7 @@ async function initOnce() {
         }
     } else if (getSetting('enabled') && getSetting('scanPaused')) {
         try {
-            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.69');
+            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.88');
             await freezeScannerCadence();
             log('Scanner paused; cadence checkpoint frozen for this chat.');
         } catch (err) {

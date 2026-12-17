@@ -26,6 +26,8 @@ import { resolveSpecialDayCategory } from '../data/specialDays.js';
 import { regenerateAllEvents, regenerateTierEvents } from '../llm/eventGen.js';
 import { buildPendingEventsSectionHTML, refreshPendingEvents, wirePendingEvents } from './pendingEvents.js';
 
+let pendingAddEventDraft = null;
+
 // ── Build the Events tab HTML ─────────────────────────────────────────────
 
 export function buildEventsTab() {
@@ -311,49 +313,61 @@ function wireEventItemEvents() {
         addBtn.onclick = async () => {
             const chatId = getChatId();
             const { callGenericPopup, POPUP_TYPE } = SillyTavern.getContext();
+            const draft = pendingAddEventDraft || {
+                title: '', description: '', tier: 'undetermined', scheduledDate: '',
+                resolutionCondition: '', participants: '', isNPC: false
+            };
+
+            window._nwstAddEventTitle = draft.title;
+            window._nwstAddEventDesc = draft.description;
+            window._nwstAddEventTier = draft.tier;
+            window._nwstAddEventScheduled = draft.scheduledDate;
+            window._nwstAddEventResolution = draft.resolutionCondition;
+            window._nwstAddEventParticipants = draft.participants;
+            window._nwstAddEventIsNPC = draft.isNPC;
 
             const formHtml = `
                 <div style="padding:10px;min-width:320px">
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Title</label>
-                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. The King's arrival"
+                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. The King's arrival" value="${escapeHTML(draft.title)}"
                             oninput="window._nwstAddEventTitle=this.value">
                     </div>
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Description</label>
                         <textarea class="text_pole" rows="3" style="width:100%" placeholder="Describe the event..."
-                            oninput="window._nwstAddEventDesc=this.value"></textarea>
+                            oninput="window._nwstAddEventDesc=this.value">${escapeHTML(draft.description)}</textarea>
                     </div>
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Category</label>
                         <select class="text_pole" style="width:100%"
                             onchange="window._nwstAddEventTier=this.value">
-                            <option value="immediate">Immediate</option>
-                            <option value="week">This week</option>
-                            <option value="month">This month</option>
-                            <option value="undetermined" selected>Narratively Timed</option>
-                            <option value="persistent">Persistent</option>
+                            <option value="immediate"${draft.tier === 'immediate' ? ' selected' : ''}>Immediate</option>
+                            <option value="week"${draft.tier === 'week' ? ' selected' : ''}>This week</option>
+                            <option value="month"${draft.tier === 'month' ? ' selected' : ''}>This month</option>
+                            <option value="undetermined"${draft.tier === 'undetermined' ? ' selected' : ''}>Narratively Timed</option>
+                            <option value="persistent"${draft.tier === 'persistent' ? ' selected' : ''}>Persistent</option>
                         </select>
                     </div>
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Resolution condition <span style="color:#ccc;font-style:italic">(required for Persistent)</span></label>
                         <textarea class="text_pole" rows="2" style="width:100%" placeholder="e.g. Resolve only after the next Hollow attack is explicitly shown on-screen"
-                            oninput="window._nwstAddEventResolution=this.value"></textarea>
+                            oninput="window._nwstAddEventResolution=this.value">${escapeHTML(draft.resolutionCondition)}</textarea>
                     </div>
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Scheduled date / time <span style="color:#ccc;font-style:italic">(ignored for Persistent)</span></label>
-                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. Day 3, March 15, Evening of the festival..."
+                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. Day 3, March 15, Evening of the festival..." value="${escapeHTML(draft.scheduledDate)}"
                             oninput="window._nwstAddEventScheduled=this.value">
                     </div>
                     <div style="margin-bottom:14px">
                         <label style="display:block;font-size:12px;margin-bottom:4px;color:#999">Participants <span style="color:#ccc;font-style:italic">(required for NPC events)</span></label>
-                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. Mira Vale, Alden Reed"
+                        <input type="text" class="text_pole" style="width:100%" placeholder="e.g. Mira Vale, Alden Reed" value="${escapeHTML(draft.participants)}"
                             oninput="window._nwstAddEventParticipants=this.value">
                         <div style="font-size:11px;color:#888;margin-top:4px;line-height:1.4">List direct attendees, organizers, responsible actors, or subjects. World events may remain empty only when no named character is directly involved.</div>
                     </div>
                     <div style="padding:6px 0">
                         <label style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none">
-                            <input type="checkbox" id="nwst-add-event-isnpc" class="checkbox_input" onchange="window._nwstAddEventIsNPC=this.checked"
+                            <input type="checkbox" id="nwst-add-event-isnpc" class="checkbox_input" onchange="window._nwstAddEventIsNPC=this.checked"${draft.isNPC ? ' checked' : ''}
                                 style="width:16px;height:16px;flex-shrink:0;cursor:pointer">
                             <div>
                                 <div style="font-size:13px;font-weight:500">NPC event</div>
@@ -364,20 +378,15 @@ function wireEventItemEvents() {
                 </div>
             `;
 
-            // Reset temp variables
-            window._nwstAddEventTitle = '';
-            window._nwstAddEventDesc = '';
-            window._nwstAddEventTier = 'undetermined';
-            window._nwstAddEventScheduled = '';
-            window._nwstAddEventResolution = '';
-            window._nwstAddEventParticipants = '';
-            window._nwstAddEventIsNPC = false;
-
             const result = await callGenericPopup(formHtml, POPUP_TYPE.TEXT, '', {
                 okButton: 'Add event',
                 cancelButton: 'Cancel',
             });
 
+            if (!result) {
+                pendingAddEventDraft = null;
+                return;
+            }
             if (result) {
                 const title = window._nwstAddEventTitle?.trim() || 'New event';
                 const description = window._nwstAddEventDesc?.trim() || 'No description provided.';
@@ -394,24 +403,45 @@ function wireEventItemEvents() {
                 }
                 const participants = (window._nwstAddEventParticipants || '')
                     .split(',').map(name => name.trim()).filter(Boolean);
+                pendingAddEventDraft = {
+                    title: window._nwstAddEventTitle || '',
+                    description: window._nwstAddEventDesc || '',
+                    tier,
+                    scheduledDate: window._nwstAddEventScheduled || '',
+                    resolutionCondition: window._nwstAddEventResolution || '',
+                    participants: window._nwstAddEventParticipants || '',
+                    isNPC
+                };
                 if (isNPC && participants.length === 0) {
                     nwstToast('NPC events require at least one named participant.', 'error');
                     return;
                 }
-                await addEvent(chatId, {
-                    title: title,
-                    description: description,
-                    tier: tier,
-                    status: 'pending',
-                    isNPC: isNPC,
-                    npcOrigin: isNPC ? 'detected' : null,
-                    origin: 'detected',
-                    scheduledDate: scheduledDate,
-                    resolutionCondition,
-                    participants
-                });
-                refreshEventsUI();
-                nwstToast(`Event "${title}" added (${tier}).`, 'success');
+                try {
+                    await addEvent(chatId, {
+                        title: title,
+                        description: description,
+                        tier: tier,
+                        status: 'pending',
+                        isNPC: isNPC,
+                        npcOrigin: isNPC ? 'detected' : null,
+                        origin: 'detected',
+                        scheduledDate: scheduledDate,
+                        resolutionCondition,
+                        participants
+                    });
+                    pendingAddEventDraft = null;
+                    refreshEventsUI();
+                    nwstToast(`Event "${title}" added (${tier}).`, 'success');
+                } catch (error) {
+                    console.error('[NWST Events] Event addition was not durably saved:', error);
+                    const uncertain = error?.code === 'NWST_PERSISTENCE_UNCERTAIN';
+                    nwstToast(
+                        uncertain
+                            ? 'Event save could not be confirmed. Your draft is preserved; reopen Add event to retry after checking the server connection.'
+                            : 'Event was not saved. Your draft is preserved; reopen Add event to retry.',
+                        'error'
+                    );
+                }
             }
         };
     }
@@ -721,7 +751,20 @@ function wireEventItemEvents() {
                 return;
             }
 
-            const saved = await updateEvent(chatId, eventId, updates);
+            let saved;
+            try {
+                saved = await updateEvent(chatId, eventId, updates);
+            } catch (error) {
+                console.error('[NWST Events] Event edit was not durably saved:', error);
+                const uncertain = error?.code === 'NWST_PERSISTENCE_UNCERTAIN';
+                nwstToast(
+                    uncertain
+                        ? 'Event save could not be confirmed. Your open edits are preserved so you can retry.'
+                        : 'Event was not saved. Your open edits are preserved so you can retry.',
+                    'error'
+                );
+                return;
+            }
             if (!saved) {
                 nwstToast('Event save failed: the event could not be updated.', 'error');
                 refreshEventsUI();

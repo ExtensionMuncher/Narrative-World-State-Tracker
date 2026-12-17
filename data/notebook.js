@@ -409,7 +409,7 @@ async function notifyHiddenIntentionsKnowledgeChange(chatId, actors, reason = 'S
     const names = Array.from(new Set((Array.isArray(actors) ? actors : []).map(x => String(x || '').trim()).filter(Boolean)));
     if (!names.length) return;
     try {
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.88');
         await markHiddenIntentionsDirty(chatId, names, reason, { worldDirty: false });
     } catch (e) {
         console.warn('[NWST Notebook] Could not mark Hidden Intentions dirty after knowledge change:', e);

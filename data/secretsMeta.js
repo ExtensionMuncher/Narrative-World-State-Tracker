@@ -8,7 +8,7 @@
 // =============================================================================
 
 import { getChatData, setChatData } from './storage.js';
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 
 const DEFAULT_META = {
     userCharacterName: '',

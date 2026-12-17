@@ -15,7 +15,7 @@
 //   PER-CHAT NARRATIVE DATA (chatMetadata):
 //     World state, events, notebook, communities, snapshots, Setting Context
 //     profile library, Weather Profile library, calendar/season state.
-//     Written via saveMetadata() (async). Scoped to the active chat by ST.
+//     Written through SillyTavern's stock saveMetadata queue with the native save result observed directly.
 //     Switching chats automatically changes chatMetadata — zero crossover.
 //
 //   WHY chatMetadata AND NOT extensionSettings:
@@ -43,6 +43,7 @@
 //   chatMetadata["nwst:snapshots"]                  (day/rewind history)
 //   chatMetadata["nwst:contextSnapshots"]           (manual profile/context undo history)
 import { dlog } from "../lib/debug.js";
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.3.88';
 //   chatMetadata["nwst:seasonConfig"]
 //   chatMetadata["nwst:calendarConfig"]
 //
@@ -54,6 +55,32 @@ import { dlog } from "../lib/debug.js";
 // =============================================================================
 
 const MODULE_NAME = 'nwst';
+let stockSaveAdapterPromise = null;
+
+class MetadataPersistenceError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'MetadataPersistenceError';
+        this.code = 'NWST_PERSISTENCE_FAILED';
+    }
+}
+
+class MetadataPersistenceUncertainError extends Error {
+    constructor(message, cause = null) {
+        super(message);
+        this.name = 'MetadataPersistenceUncertainError';
+        this.code = 'NWST_PERSISTENCE_UNCERTAIN';
+        if (cause) this.cause = cause;
+    }
+}
+
+class ChatScopeChangedError extends Error {
+    constructor(message = 'The active conversation changed before NWST could finish saving.') {
+        super(message);
+        this.name = 'ChatScopeChangedError';
+        this.code = 'NWST_CHAT_CHANGED';
+    }
+}
 
 // ── Default data structures ───────────────────────────────────────────────
 
@@ -303,8 +330,8 @@ const DEFAULTS = {
 // back over a newer successful write from another NWST subsystem.
 const metaMutationQueues = new Map();
 
-function enqueueMetaMutation(chatId, task) {
-    const key = String(chatId || '');
+function enqueueMetaMutation(scopeKey, task) {
+    const key = String(scopeKey || '');
     const previous = metaMutationQueues.get(key) || Promise.resolve();
     const current = previous.catch(() => undefined).then(task);
     metaMutationQueues.set(key, current);
@@ -317,6 +344,215 @@ function enqueueMetaMutation(chatId, task) {
 
 function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
+}
+
+function captureExpectedScope(chatId, operation) {
+    const scope = captureChatScope();
+    if (!scope || String(scope.chatId) !== String(chatId || '')) {
+        throw new ChatScopeChangedError(`Cannot ${operation}: the active conversation changed.`);
+    }
+    return scope;
+}
+
+function jsonEqual(left, right) {
+    return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/**
+ * Return the native chat-save endpoint for an exact conversation scope.
+ */
+function nativeSaveEndpoint(scope) {
+    return scope?.ownerType === 'group' ? '/api/chats/group/save' : '/api/chats/save';
+}
+
+function fetchPath(input) {
+    try {
+        const raw = typeof input === 'string' ? input : input?.url;
+        if (!raw) return '';
+        return new URL(raw, globalThis.location?.origin || 'http://localhost').pathname;
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Run one NWST-owned native snapshot *inside* a SillyTavern saveMetadata()
+ * ownership window. The ordinary stock save is only the carrier that holds
+ * isChatSaving=true. Its request is allowed to settle first; before its
+ * response is returned to the host (and therefore before the host can release
+ * the save slot), NWST takes its private candidate snapshot with the stock
+ * low-level writer. This closes the observation→ownership gap without a timer.
+ *
+ * The candidate is never left in shared chatMetadata while JavaScript can
+ * yield. saveOwnedSnapshot() overlays the affected slots only for the
+ * synchronous portion of saveChat/saveGroupChat that copies the chat header,
+ * then restores the confirmed live slots immediately.
+ */
+async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
+    const originalFetch = globalThis.fetch;
+    if (typeof originalFetch !== 'function') {
+        throw new MetadataPersistenceUncertainError('SillyTavern fetch is unavailable; NWST cannot observe the native save result.');
+    }
+
+    const endpoint = nativeSaveEndpoint(scope);
+    let candidateResult = null;
+    let candidateStarted = false;
+    let candidateActive = false;
+    let displaced = false;
+
+    const observedFetch = async function(input, init) {
+        const matches = fetchPath(input) === endpoint;
+        if (!matches) return originalFetch.call(this, input, init);
+
+        // Nested fetch from NWST's private low-level snapshot. Attribute this
+        // exact response to the candidate write and do not recursively start a
+        // second transaction.
+        if (candidateActive) {
+            try {
+                const response = await originalFetch.call(this, input, init);
+                candidateResult = { ok: Boolean(response?.ok), status: Number(response?.status) || 0 };
+                return response;
+            } catch (error) {
+                candidateResult = { ok: false, status: 0, transportError: error };
+                throw error;
+            }
+        }
+
+        // Any stock same-scope request that reaches fetch while our queue call
+        // is waiting is valid ownership. Let its already-captured confirmed
+        // baseline settle first. Keep its response held so isChatSaving remains
+        // true while NWST takes the private candidate snapshot.
+        let carrierResponse;
+        let carrierError = null;
+        try {
+            carrierResponse = await originalFetch.call(this, input, init);
+        } catch (error) {
+            carrierError = error;
+        }
+
+        if (!candidateStarted) {
+            candidateStarted = true;
+            candidateActive = true;
+            try {
+                await adapter.saveOwnedSnapshot(scope, meta, expectations);
+            } catch (error) {
+                // The group writer propagates transport rejection; the individual
+                // writer absorbs it. Settle the observed outcome in either case.
+                if (!candidateResult?.transportError) throw error;
+            } finally {
+                candidateActive = false;
+            }
+
+            // Publish only after the exact candidate response is known, but
+            // still before the carrier response returns and releases the stock
+            // queue slot. Thus any waiter that runs next sees the correct live
+            // state: candidate on success/ambiguity, baseline on known reject.
+            if (candidateResult?.ok || candidateResult?.transportError) {
+                applyExpectations(meta, expectations);
+            }
+        }
+
+        if (carrierError) throw carrierError;
+        return carrierResponse;
+    };
+
+    globalThis.fetch = observedFetch;
+    try {
+        await adapter.saveQueued(scope);
+    } finally {
+        if (globalThis.fetch === observedFetch) globalThis.fetch = originalFetch;
+        else displaced = true;
+    }
+
+    if (displaced) {
+        throw new MetadataPersistenceUncertainError('Another component replaced fetch during NWST persistence; the native save result is uncertain.');
+    }
+    if (!candidateStarted || !candidateResult) {
+        throw new MetadataPersistenceUncertainError('SillyTavern released the save queue without exposing NWST\'s owned native snapshot result.');
+    }
+    if (candidateResult.transportError) {
+        throw new MetadataPersistenceUncertainError('The NWST-owned native save lost its transport result; commit status is uncertain.', candidateResult.transportError);
+    }
+    if (!candidateResult.ok) {
+        throw new MetadataPersistenceError(`SillyTavern rejected the NWST-owned save (HTTP ${candidateResult.status || 'error'}).`);
+    }
+}
+
+/**
+ * Load the stock save primitives NWST needs. saveQueued() acquires and holds
+ * SillyTavern's own same-tab save slot. saveOwnedSnapshot() is called only
+ * from inside that held slot and uses the stock low-level writer to capture a
+ * private candidate snapshot synchronously before any await can expose it.
+ */
+async function getStockSaveAdapter() {
+    if (globalThis.__NWST_TEST_STOCK_SAVE_ADAPTER__) {
+        return globalThis.__NWST_TEST_STOCK_SAVE_ADAPTER__;
+    }
+    if (!stockSaveAdapterPromise) {
+        stockSaveAdapterPromise = Promise.all([
+            import('../../../../../script.js'),
+            import('../../../../extensions.js'),
+            import('../../../../group-chats.js')
+        ]).then(([scriptModule, extensionsModule, groupModule]) => ({
+            isSaving: () => Boolean(scriptModule.isChatSaving),
+            cancelPending() {
+                scriptModule.cancelDebouncedChatSave?.();
+                extensionsModule.cancelDebouncedMetadataSave?.();
+            },
+            saveQueued() {
+                const save = SillyTavern.getContext()?.saveMetadata;
+                if (typeof save !== 'function') {
+                    throw new MetadataPersistenceError('SillyTavern stock saveMetadata() is unavailable.');
+                }
+                return save();
+            },
+            saveOwnedSnapshot(scope, meta, expectations) {
+                if (!isChatScopeActive(scope)) throw new ChatScopeChangedError();
+                const keys = new Set(expectations.map(item => item.key));
+                const saved = captureMetaSlots(meta, keys);
+                applyExpectations(meta, expectations);
+                let promise;
+                try {
+                    // Both stock low-level writers copy chat_metadata into the
+                    // outgoing chat header synchronously before their first
+                    // compression await. Restore shared metadata immediately
+                    // after that snapshot is captured.
+                    promise = scope.ownerType === 'group'
+                        ? groupModule.saveGroupChat(scope.ownerId, false)
+                        : scriptModule.saveChat();
+                } finally {
+                    restoreMetaSlots(meta, saved);
+                }
+                return promise;
+            }
+        }));
+    }
+    return stockSaveAdapterPromise;
+}
+
+function captureMetaSlots(meta, keys) {
+    const saved = new Map();
+    for (const key of keys) {
+        saved.set(key, {
+            present: Object.prototype.hasOwnProperty.call(meta, key),
+            value: meta[key]
+        });
+    }
+    return saved;
+}
+
+function restoreMetaSlots(meta, saved) {
+    for (const [key, state] of saved) {
+        if (state.present) meta[key] = state.value;
+        else delete meta[key];
+    }
+}
+
+function applyExpectations(meta, expectations) {
+    for (const expectation of expectations) {
+        if (expectation.present) meta[expectation.key] = deepClone(expectation.value);
+        else delete meta[expectation.key];
+    }
 }
 
 /**
@@ -338,7 +574,7 @@ function metaKey(dataType) {
  *
  * @returns {object|null} The chatMetadata object, or null if unavailable
  */
-function getChatMeta(expectedChatId = null, operation = 'read') {
+function getChatMeta(expectedChatId = null, operation = 'read', expectedScope = null) {
     try {
         const ctx = SillyTavern.getContext();
         const currentChatId = ctx?.chatId || null;
@@ -349,6 +585,10 @@ function getChatMeta(expectedChatId = null, operation = 'read') {
             console.warn(`[NWST Storage] Blocked stale ${operation}: expected chat "${expectedChatId}", active chat is "${currentChatId}".`);
             return null;
         }
+        if (expectedScope && !isChatScopeActive(expectedScope)) {
+            console.warn(`[NWST Storage] Blocked stale ${operation}: the conversation owner or active chat instance changed.`);
+            return null;
+        }
         return ctx?.chatMetadata || null;
     } catch (e) {
         console.error('[NWST Storage] Could not access chatMetadata:', e);
@@ -357,30 +597,47 @@ function getChatMeta(expectedChatId = null, operation = 'read') {
 }
 
 /**
- * Persist the current chat's metadata to disk.
- * Must be called after every write to chatMetadata.
- * saveMetadata() is async — always await it.
+ * Persist an NWST metadata candidate through SillyTavern's normal same-tab
+ * saveMetadata queue while observing that owned native save's actual HTTP result.
+ * Known rejection rolls the candidate back before another queued save can run.
  *
  * @returns {Promise<void>}
  */
-async function persistMeta(expectedChatId = null) {
+async function persistMeta(expectedScope, expectations = []) {
     const ctx = SillyTavern.getContext();
     const currentChatId = ctx?.chatId || null;
-    if (!currentChatId || (expectedChatId != null && String(expectedChatId) !== String(currentChatId))) {
-        const error = new Error(`Refused stale metadata save: expected chat "${expectedChatId}", active chat is "${currentChatId}".`);
+    if (!currentChatId || !expectedScope || !isChatScopeActive(expectedScope)) {
+        const error = new ChatScopeChangedError(`Refused stale metadata save: expected conversation "${expectedScope?.chatId || ''}", active chat is "${currentChatId}".`);
         console.warn('[NWST Storage]', error.message);
         throw error;
     }
-    if (typeof ctx?.saveMetadata !== 'function') {
-        throw new Error('SillyTavern metadata persistence is unavailable.');
+
+    const meta = getChatMeta(expectedScope.chatId, 'stage metadata persistence', expectedScope);
+    if (!meta) throw new ChatScopeChangedError();
+    const adapter = await getStockSaveAdapter();
+    if (!adapter || typeof adapter.saveQueued !== 'function') {
+        throw new MetadataPersistenceError('SillyTavern stock chat persistence is unavailable.');
     }
-    try {
-        await ctx.saveMetadata();
-    } catch (e) {
-        console.error('[NWST Storage] saveMetadata() failed:', e);
-        throw e;
+
+    // Root persistence invariant:
+    //   1) the candidate stays private while NWST waits for ownership;
+    //   2) a stock saveMetadata request holds SillyTavern's same-tab save slot;
+    //   3) while that slot is still held, NWST takes its own private native
+    //      snapshot and observes that exact response;
+    //   4) live metadata is published before the slot is released, so the next
+    //      ordinary waiter can only serialize the correct confirmed/uncertain state;
+    //   5) no timer or historical readback is treated as ownership or commit proof.
+    adapter.cancelPending?.();
+    if (!isChatScopeActive(expectedScope)) throw new ChatScopeChangedError();
+    if (typeof adapter.saveOwnedSnapshot !== 'function') {
+        throw new MetadataPersistenceError('SillyTavern stock low-level snapshot writer is unavailable.');
     }
+
+    await persistInsideOwnedQueueSlot(expectedScope, adapter, meta, expectations);
+
+    if (!isChatScopeActive(expectedScope)) throw new ChatScopeChangedError();
 }
+
 
 // ── Public API ────────────────────────────────────────────────────────────
 // The public signature (chatId, dataType) is preserved for compatibility
@@ -413,35 +670,64 @@ function getChatData(chatId, dataType) {
 /**
  * Set (save) a specific data type for the current chat.
  * Deep clones the value before storing.
- * Automatically persists to disk via saveMetadata().
+ * Persists through the same-tab stock save queue and native-result boundary.
  *
  * @param {string} chatId - Accepted for API compatibility
  * @param {string} dataType
  * @param {*} value - JSON-serializable value to store
  * @returns {Promise<void>}
  */
-async function setChatDataNow(chatId, dataType, value) {
-    const meta = getChatMeta(chatId, `write ${dataType}`);
+async function setChatDataNow(chatId, dataType, value, scope) {
+    const meta = getChatMeta(chatId, `write ${dataType}`, scope);
     if (!meta) {
         throw new Error(`Cannot save "${dataType}": chat metadata is unavailable or the active chat changed.`);
     }
 
     const key = metaKey(dataType);
-    const hadPrevious = Object.prototype.hasOwnProperty.call(meta, key);
-    const previous = meta[key];
-    meta[key] = deepClone(value);
-    try {
-        await persistMeta(chatId);
-    } catch (error) {
-        if (hadPrevious) meta[key] = previous;
-        else delete meta[key];
-        throw error;
-    }
+    const snapshot = deepClone(value);
+    await persistMeta(scope, [{ key, present: true, value: snapshot }]);
 }
 
 function setChatData(chatId, dataType, value) {
     const snapshot = deepClone(value);
-    return enqueueMetaMutation(chatId, () => setChatDataNow(chatId, dataType, snapshot));
+    let scope;
+    try {
+        scope = captureExpectedScope(chatId, `save "${dataType}"`);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return enqueueMetaMutation(chatScopeKey(scope), () => setChatDataNow(chatId, dataType, snapshot, scope));
+}
+
+/**
+ * Serialize a data-type read, validation/mutation, and durable save as one
+ * chat-owned transaction. The mutator must be synchronous and return the next
+ * complete value; it receives a clone of the freshest queued value.
+ */
+function mutateChatData(chatId, dataType, mutator) {
+    let scope;
+    try {
+        scope = captureExpectedScope(chatId, `mutate "${dataType}"`);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return enqueueMetaMutation(chatScopeKey(scope), async () => {
+        const meta = getChatMeta(chatId, `mutate ${dataType}`, scope);
+        if (!meta) throw new ChatScopeChangedError();
+
+        const key = metaKey(dataType);
+        const current = Object.prototype.hasOwnProperty.call(meta, key)
+            ? deepClone(meta[key])
+            : deepClone(DEFAULTS[dataType] ?? null);
+        const next = mutator(current);
+        if (next && typeof next.then === 'function') {
+            throw new Error('NWST mutateChatData mutators must be synchronous.');
+        }
+        if (next === undefined) return deepClone(current);
+        const snapshot = deepClone(next);
+        await persistMeta(scope, [{ key, present: true, value: snapshot }]);
+        return deepClone(snapshot);
+    });
 }
 
 /**
@@ -452,24 +738,22 @@ function setChatData(chatId, dataType, value) {
  * @param {string} dataType
  * @returns {Promise<void>}
  */
-async function deleteChatDataNow(chatId, dataType) {
-    const meta = getChatMeta(chatId, `delete ${dataType}`);
+async function deleteChatDataNow(chatId, dataType, scope) {
+    const meta = getChatMeta(chatId, `delete ${dataType}`, scope);
     if (!meta) throw new Error(`Cannot delete "${dataType}": chat metadata is unavailable or the active chat changed.`);
 
     const key = metaKey(dataType);
-    const hadPrevious = Object.prototype.hasOwnProperty.call(meta, key);
-    const previous = meta[key];
-    delete meta[key];
-    try {
-        await persistMeta(chatId);
-    } catch (error) {
-        if (hadPrevious) meta[key] = previous;
-        throw error;
-    }
+    await persistMeta(scope, [{ key, present: false }]);
 }
 
 function deleteChatData(chatId, dataType) {
-    return enqueueMetaMutation(chatId, () => deleteChatDataNow(chatId, dataType));
+    let scope;
+    try {
+        scope = captureExpectedScope(chatId, `delete "${dataType}"`);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return enqueueMetaMutation(chatScopeKey(scope), () => deleteChatDataNow(chatId, dataType, scope));
 }
 
 /**
@@ -503,16 +787,16 @@ function getAllChatData(chatId) {
 /**
  * Set ALL data types for the current chat at once.
  * Used for import operations and snapshot restoration.
- * Performs a single saveMetadata() call after all writes.
+ * Performs one stock queued chat save for the whole import transaction.
  *
  * @param {string} chatId - Accepted for API compatibility
  * @param {object} dataBundle - Object with data types as keys
  * @returns {Promise<void>}
  */
-async function setAllChatDataNow(chatId, dataBundle, expectedData = null) {
+async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope) {
     if (!dataBundle) return;
 
-    const meta = getChatMeta(chatId, 'bulk write');
+    const meta = getChatMeta(chatId, 'bulk write', scope);
     if (!meta) {
         throw new Error('Cannot import NWST data: chat metadata is unavailable or the active chat changed.');
     }
@@ -525,7 +809,7 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null) {
             }
         }
     }
-    const rollback = new Map();
+    const expectations = [];
 
     for (const [dataType, value] of Object.entries(dataBundle)) {
         if (!Object.prototype.hasOwnProperty.call(DEFAULTS, dataType)) continue;
@@ -541,30 +825,23 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null) {
             normalizedValue.scanInProgress = false;
             normalizedValue.backfillInProgress = false;
         }
-        const key = metaKey(dataType);
-        rollback.set(key, {
-            existed: Object.prototype.hasOwnProperty.call(meta, key),
-            value: meta[key]
-        });
-        meta[key] = normalizedValue;
+        expectations.push({ key: metaKey(dataType), present: true, value: normalizedValue });
     }
 
-    try {
-        await persistMeta(chatId);
-    } catch (error) {
-        for (const [key, previous] of rollback) {
-            if (previous.existed) meta[key] = previous.value;
-            else delete meta[key];
-        }
-        throw error;
-    }
+    await persistMeta(scope, expectations);
 }
 
 function setAllChatData(chatId, dataBundle, expectedData = null) {
     // Validate and freeze the entire payload before the first metadata mutation.
     const snapshot = deepClone(dataBundle);
     const expected = expectedData == null ? null : deepClone(expectedData);
-    return enqueueMetaMutation(chatId, () => setAllChatDataNow(chatId, snapshot, expected));
+    let scope;
+    try {
+        scope = captureExpectedScope(chatId, 'import NWST data');
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return enqueueMetaMutation(chatScopeKey(scope), () => setAllChatDataNow(chatId, snapshot, expected, scope));
 }
 
 /**
@@ -574,19 +851,14 @@ function setAllChatData(chatId, dataBundle, expectedData = null) {
  * @param {string} chatId - Accepted for API compatibility
  * @returns {Promise<void>}
  */
-async function deleteAllChatDataNow(chatId) {
-    const meta = getChatMeta(chatId, 'delete all');
+async function deleteAllChatDataNow(chatId, scope) {
+    const meta = getChatMeta(chatId, 'delete all', scope);
     if (!meta) throw new Error('Cannot clear NWST data: chat metadata is unavailable or the active chat changed.');
 
-    const rollback = new Map();
+    const expectations = [];
 
     for (const dataType of Object.keys(DEFAULTS)) {
-        const key = metaKey(dataType);
-        rollback.set(key, {
-            existed: Object.prototype.hasOwnProperty.call(meta, key),
-            value: meta[key]
-        });
-        delete meta[key];
+        expectations.push({ key: metaKey(dataType), present: false });
     }
 
     // Also clear standalone NWST metadata keys that aren't part of DEFAULTS.
@@ -600,26 +872,20 @@ async function deleteAllChatDataNow(chatId) {
         'nwst:scansSinceReconcile'
     ];
     for (const key of STANDALONE_KEYS) {
-        if (!rollback.has(key)) rollback.set(key, {
-            existed: Object.prototype.hasOwnProperty.call(meta, key),
-            value: meta[key]
-        });
-        delete meta[key];
+        expectations.push({ key, present: false });
     }
 
-    try {
-        await persistMeta(chatId);
-    } catch (error) {
-        for (const [key, previous] of rollback) {
-            if (previous.existed) meta[key] = previous.value;
-            else delete meta[key];
-        }
-        throw error;
-    }
+    await persistMeta(scope, expectations);
 }
 
 function deleteAllChatData(chatId) {
-    return enqueueMetaMutation(chatId, () => deleteAllChatDataNow(chatId));
+    let scope;
+    try {
+        scope = captureExpectedScope(chatId, 'clear NWST data');
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    return enqueueMetaMutation(chatScopeKey(scope), () => deleteAllChatDataNow(chatId, scope));
 }
 
 /**
@@ -754,6 +1020,7 @@ export {
     // Core CRUD
     getChatData,
     setChatData,
+    mutateChatData,
     deleteChatData,
     chatDataExists,
 
@@ -790,5 +1057,11 @@ export {
     DEFAULT_SECRETS_SIDECAR_STATE,
     DEFAULT_HIDDEN_INTENTIONS_REPAIR_BACKUP,
     DEFAULT_SECRETS_META,
-    DEFAULTS
+    DEFAULTS,
+
+    // Persistence diagnostics for callers that need to distinguish a confirmed
+    // host failure from a readback whose outcome is uncertain.
+    MetadataPersistenceError,
+    MetadataPersistenceUncertainError,
+    ChatScopeChangedError
 };

@@ -27,7 +27,7 @@ import {
     addHiddenIntention, updateHiddenIntention, deleteHiddenIntention,
     INTENTION_TYPES, INTENTION_DOMAINS
 } from '../data/hiddenIntentions.js';
-import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js';
+import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js?v=1.3.88';
 import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
 import { getHiddenIntentionsConfig } from '../settings.js';
 

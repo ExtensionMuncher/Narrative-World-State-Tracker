@@ -19,7 +19,7 @@ import { isNarrativeChatMessage } from './detectedEventValidation.js';
 // world conditions, and active events before being proposed.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getForecast, getCalendarConfig } from '../data/worldState.js';
 import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js';
 import { getNotebook } from '../data/notebook.js';

@@ -9,7 +9,7 @@
 // This transforms raw date/weather data into an atmospheric, narrative block.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import {
     getCurrentDay, updateCurrentDay, getForecast,
     getEnabledConditions, getSettingContext, getCalendarConfig

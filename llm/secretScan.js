@@ -17,7 +17,7 @@
 // does NOT require chatHasData() to be false — it can be run multiple times.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { getNotebook, addSecret } from '../data/notebook.js';

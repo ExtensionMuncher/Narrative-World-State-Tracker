@@ -36,7 +36,7 @@
 //     no API call happens.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { getAllEvents, getActiveEvents, updateEvent, getStructuralTierForScheduledDate } from '../data/events.js';
 import { getNotebook } from '../data/notebook.js';
 import { getCurrentDay } from '../data/worldState.js';

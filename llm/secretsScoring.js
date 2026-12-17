@@ -27,7 +27,7 @@
 // pressures) come pre-computed from the sidecar's cached read.
 // =============================================================================
 
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 import { getInjectableSecrets } from '../data/notebook.js';
 import { getSceneContext } from './secretsSidecar.js';
 import {

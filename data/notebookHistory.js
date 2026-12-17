@@ -20,7 +20,7 @@
 
 import { getNotebook, saveNotebook } from './notebook.js';
 import { getChatData, setChatData } from './storage.js';
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 
 const MAX_HISTORY = 15;  // last N scanner mutations are undoable
 
@@ -66,6 +66,12 @@ export function recordMutation(scope, field, removed, added) {
         removed: (removed || []).slice(),
         added: (added || []).slice()
     });
+}
+
+/** Drop an uncommitted batch when its originating conversation is no longer active. */
+export function discardMutationBatch() {
+    _pendingOps = null;
+    _pendingLabel = '';
 }
 
 /** Commit the collected ops as one undoable history entry (if any destructive ops occurred). */

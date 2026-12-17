@@ -155,7 +155,7 @@ function mergeMemberDisplayStrings(existing, incoming) {
 async function notifyHiddenIntentionsOfCommunityChange(chatId, community, reason) {
     try {
         const actors = String(community?.members || '').split(',').map(name => name.trim()).filter(Boolean);
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.88');
         await markHiddenIntentionsDirty(chatId, actors, reason, { worldDirty: true });
     } catch (e) {
         console.warn('[NWST Communities] Hidden Intentions community notice skipped:', e);

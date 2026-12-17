@@ -31,7 +31,7 @@
 // IT DOES NOT decide injection. It only produces scene comprehension.
 // =============================================================================
 
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { isEnabled, isPaused, getSidecarScanRange } from '../settings.js';

@@ -12,7 +12,7 @@ import { getAllEvents, saveAllEvents, classifyScheduledEventTier } from './event
 import { parseCurrentCalendarDate, dayOfYearFor, daysBetweenCalendarDates, wrapDayCount, extractYearFromText, dateFromDayCount, monthLengthsFor, resolveScheduledElapsedWindow, parseScheduledDayRange, addDaysToDate } from '../lib/calendarMath.js';
 import { getSetting } from '../index.js';
 import { dlog } from '../lib/debug.js';
-import { normalizeDateSub } from '../utils.js';
+import { normalizeDateSub } from '../utils.js?v=1.3.88';
 
 const ELAPSED_FIELDS = ['tierSetElapsedDay', 'resolveElapsedDay', 'timingDismissedElapsedDay'];
 

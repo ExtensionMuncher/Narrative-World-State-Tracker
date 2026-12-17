@@ -13,7 +13,7 @@
 // Previous Day: NO API calls — restores saved snapshot exactly.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { getSetting } from '../index.js';
 import { getSettingContext, getCurrentDay, updateCurrentDay,
          getForecast, replaceForecast, getMoonPhases, replaceMoonPhases,
@@ -1126,7 +1126,7 @@ export async function advanceToNextDay() {
         // before the calendar/event horizon moves.
         let boundaryContinuityFresh = true;
         try {
-            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.3.69');
+            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.3.88');
             const flush = await flushPendingNarrativeBeforeTimelineBoundary();
             boundaryContinuityFresh = flush.ok || flush.remaining === 0;
             if (flush.processed > 0) {
@@ -1418,7 +1418,7 @@ export async function advanceToNextDay() {
         //      state and event lifecycle are committed, but before event top-up
         //      consults private NPC agency for new candidate developments.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.88');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST DayAdvancement] Hidden Intentions reconciliation failed (non-fatal):', intentErr);

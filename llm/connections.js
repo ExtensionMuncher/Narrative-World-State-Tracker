@@ -22,7 +22,7 @@
 // =============================================================================
 
 import { getConnectionProfile } from '../settings.js';
-import { nwstToast } from '../utils.js';
+import { nwstToast } from '../utils.js?v=1.3.88';
 import { dlog } from "../lib/debug.js";
 
 // ── Per-session warning tracker ───────────────────────────────────────────

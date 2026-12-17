@@ -15,7 +15,7 @@
 // The user should be able to retry the skip cleanly from a known good state.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { getSetting } from '../index.js';
 import {
     getWorldState, saveWorldState, getCurrentDay, replaceCurrentDay, updateCurrentDay,
@@ -521,7 +521,7 @@ export async function executeTimeSkip(skipDescription) {
         // persistent NPC agency. Run only after the landing world's objective
         // state, events, Notebook, weather, and date are committed.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.88');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST Timeskip] Hidden Intentions reconciliation failed (non-fatal):', intentErr);

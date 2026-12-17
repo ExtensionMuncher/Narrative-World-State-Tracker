@@ -26,7 +26,7 @@
 // are applied, so a deliberate manual group can still override a suppression.
 // =============================================================================
 
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 import { getAllSecrets } from './notebook.js';
 import { getHiddenIntentions } from './hiddenIntentions.js';
 import { getAllEvents } from './events.js';

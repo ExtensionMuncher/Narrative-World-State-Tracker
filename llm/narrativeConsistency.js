@@ -20,7 +20,7 @@
 // so every run crashed silently inside its try/catch.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { buildAliasRegistry } from '../data/aliasRegistry.js';
 import {
     getAllSecrets, addMysteryBullet, updateSecret,

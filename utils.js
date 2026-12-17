@@ -11,6 +11,61 @@
 // =============================================================================
 
 const TOAST_PREFIX = 'Narrative World State Tracker';
+const chatMetadataEpochs = new WeakMap();
+let nextChatMetadataEpoch = 1;
+
+function metadataEpoch(metadata) {
+    if (!metadata || typeof metadata !== 'object') return 0;
+    if (!chatMetadataEpochs.has(metadata)) chatMetadataEpochs.set(metadata, nextChatMetadataEpoch++);
+    return chatMetadataEpochs.get(metadata);
+}
+
+/** Capture the exact active SillyTavern conversation owner, not only its filename. */
+export function captureChatScope() {
+    try {
+        const ctx = SillyTavern.getContext();
+        const chatId = String(ctx?.chatId || '');
+        if (!chatId) return null;
+        const isGroup = ctx?.groupId !== null && ctx?.groupId !== undefined && String(ctx.groupId) !== '';
+        const character = !isGroup && ctx?.characterId !== null && ctx?.characterId !== undefined
+            ? ctx?.characters?.[ctx.characterId]
+            : null;
+        const metadata = ctx?.chatMetadata || null;
+        return Object.freeze({
+            chatId,
+            ownerType: isGroup ? 'group' : 'character',
+            ownerId: isGroup
+                ? String(ctx.groupId)
+                : String(character?.avatar || (ctx?.characterId ?? 'unknown-character')),
+            characterId: isGroup ? null : (ctx?.characterId ?? null),
+            characterName: isGroup ? '' : String(character?.name || ''),
+            avatarUrl: isGroup ? '' : String(character?.avatar || ''),
+            metadataIntegrity: String(metadata?.integrity || ''),
+            metadataEpoch: metadataEpoch(metadata),
+            metadataRef: metadata,
+        });
+    } catch (_) {
+        return null;
+    }
+}
+
+/** Stable key for one concrete active conversation instance. */
+export function chatScopeKey(scope) {
+    if (!scope) return '';
+    return [scope.ownerType, scope.ownerId, scope.chatId, scope.metadataIntegrity, scope.metadataEpoch]
+        .map(value => String(value ?? ''))
+        .join('\u0000');
+}
+
+/** Whether a captured scope still owns the active SillyTavern conversation. */
+export function isChatScopeActive(expected) {
+    if (!expected) return false;
+    const active = captureChatScope();
+    return Boolean(active)
+        && chatScopeKey(active) === chatScopeKey(expected)
+        && active.metadataRef === expected.metadataRef;
+}
+
 
 /**
  * Show a toast notification using ST's native toastr system.
@@ -76,12 +131,7 @@ export function startLongOperationToast({
  * @returns {string|null} The current chat ID, or null if unavailable
  */
 export function getChatId() {
-    try {
-        const { chatId } = SillyTavern.getContext();
-        return chatId || null;
-    } catch (e) {
-        return null;
-    }
+    return captureChatScope()?.chatId || null;
 }
 
 /**

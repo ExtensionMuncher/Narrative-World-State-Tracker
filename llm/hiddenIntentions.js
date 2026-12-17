@@ -8,7 +8,7 @@
 // hiddenIntentionsInjection.js when no active Event already represents the same plan.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { getHiddenIntentionsConfig } from '../settings.js';
 import { resolveProfile, generateWithProfileDetailed } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
@@ -2014,10 +2014,62 @@ function conceptualDuplicate(registry, left = {}, right = {}) {
         && sharedTags.some(tag => ['surveillance', 'relational_pursuit', 'dossier_profile'].includes(tag));
 }
 
+const RELATIONAL_UMBRELLA = /\b(?:reconnect|rebuild|repair|restore|strengthen|deepen|maintain|preserve|mend|bridge|renew|heal)\w*\b[\s\S]{0,160}\b(?:relationship|friendship|bond|connection|family|familial|siblings?|brother|sister|estrangement|trust)\b|\b(?:relationship|friendship|bond|connection|family|familial|siblings?|brother|sister|estrangement|trust)\b[\s\S]{0,160}\b(?:reconnect|rebuild|repair|restore|strengthen|deepen|maintain|preserve|mend|bridge|renew|heal)\w*\b/i;
+const RELATIONAL_MILESTONE = /\b(?:birthday|anniversary|holiday|celebrat\w*|invit\w*|spend\s+(?:more\s+)?time|grave\s+visit|outing|weekend\s+plan|dinner|lunch|breakfast|shared\s+meal|family\s+visit)\b/i;
+
+function relationalMilestoneDuplicate(registry, left = {}, right = {}) {
+    if (String(left.domain || '') !== 'relational' || String(right.domain || '') !== 'relational') return false;
+    const leftText = [left.objective, left.nextAction, left.strategy].filter(Boolean).join(' ');
+    const rightText = [right.objective, right.nextAction, right.strategy].filter(Boolean).join(' ');
+    const umbrellaAndMilestone = (RELATIONAL_UMBRELLA.test(leftText) && RELATIONAL_MILESTONE.test(rightText))
+        || (RELATIONAL_UMBRELLA.test(rightText) && RELATIONAL_MILESTONE.test(leftText));
+    if (!umbrellaAndMilestone) return false;
+
+    // A concrete social milestone belongs under a broader relationship goal
+    // only when both records identify the same other person. Domain alone is
+    // intentionally insufficient: one NPC can maintain distinct relationships.
+    const actorIds = actorIdentityKeys(registry, left.actorId, left.actor, right.actorId, right.actor);
+    const leftTargets = intentionTargetIds(registry, leftText);
+    const rightTargets = intentionTargetIds(registry, rightText);
+    for (const actorId of actorIds) {
+        leftTargets.delete(actorId);
+        rightTargets.delete(actorId);
+    }
+    if (!leftTargets.size || !rightTargets.size) return false;
+    return [...leftTargets].some(id => rightTargets.has(id));
+}
+
+function relationalIntentRole(record = {}) {
+    const objective = String(record.objective || '').trim();
+    const fullText = [record.objective, record.nextAction, record.strategy].filter(Boolean).join(' ');
+    const classify = text => {
+        const umbrella = RELATIONAL_UMBRELLA.exec(text);
+        const milestone = RELATIONAL_MILESTONE.exec(text);
+        if (umbrella && !milestone) return 'umbrella';
+        if (milestone && !umbrella) return 'milestone';
+        if (umbrella && milestone) return umbrella.index < milestone.index ? 'umbrella' : 'milestone';
+        return '';
+    };
+    return classify(objective) || classify(fullText);
+}
+
+function relationalMergeDirection(stored = {}, candidate = {}) {
+    const storedRole = relationalIntentRole(stored);
+    const candidateRole = relationalIntentRole(candidate);
+    if (storedRole === 'umbrella' && candidateRole === 'milestone') return 'stored_umbrella';
+    if (storedRole === 'milestone' && candidateRole === 'umbrella') return 'candidate_umbrella';
+    return '';
+}
+
+function semanticDuplicateKind(registry, left = {}, right = {}) {
+    if (nearDuplicate(left.objective, right.objective) || nearDuplicate(left.nextAction, right.nextAction)) return 'near';
+    if (conceptualDuplicate(registry, left, right)) return 'conceptual';
+    if (relationalMilestoneDuplicate(registry, left, right)) return 'relational_milestone';
+    return '';
+}
+
 function recordsSemanticallyDuplicate(registry, left = {}, right = {}) {
-    return nearDuplicate(left.objective, right.objective)
-        || nearDuplicate(left.nextAction, right.nextAction)
-        || conceptualDuplicate(registry, left, right);
+    return Boolean(semanticDuplicateKind(registry, left, right));
 }
 
 const WORKING_SET_STABILITY_BONUS = 6;
@@ -2277,6 +2329,10 @@ function rebalanceActorWorkingSet({
         if (row.record.type === 'contingency') contingenciesUsed += 1;
         if (row.kind === 'candidate') selectedCandidates.push(row);
     }
+    const selectedRankedRows = pool.filter(row => selectedIds.has(row.record.id));
+    const cutoffScore = selectedRankedRows.length
+        ? Math.min(...selectedRankedRows.map(row => Number(row.score || 0)))
+        : null;
 
     const highestSelectedCandidate = selectedCandidates[0]?.record || null;
     let parkedCount = 0;
@@ -2308,9 +2364,13 @@ function rebalanceActorWorkingSet({
     }
     for (const entry of candidates) {
         if (selectedIds.has(entry.record.id)) continue;
+        const candidateRow = pool.find(row => row.kind === 'candidate' && row.record.id === entry.record.id);
+        const candidateScore = Number(candidateRow?.score || 0);
         const reason = protectedRows.length >= cap
             ? `working set is occupied by ${protectedRows.length} protected manual, locked, or pending-review record(s)`
-            : `candidate did not rank above the actor's current top-${cap} working set`;
+            : Number.isFinite(cutoffScore)
+                ? `candidate score ${candidateScore} did not rank above top-${cap} cutoff ${cutoffScore}`
+                : `candidate did not rank above the actor's current top-${cap} working set`;
         reject(actor, 'addition', reason, entry.raw);
     }
 
@@ -3237,23 +3297,59 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                 reject(actor, 'addition', 'contingency missing trigger conditions', raw);
                 continue;
             }
-            const candidateShape = { type, domain: normalizeModelDomain(raw?.domain) || '', objective, strategy, nextAction };
-            const duplicateStored = actorRecords().find(item => recordsSemanticallyDuplicate(registry, item, candidateShape));
+            const candidateShape = { actorId, actor: actor.actor, type, domain: normalizeModelDomain(raw?.domain) || '', objective, strategy, nextAction };
+            let duplicateStored = null;
+            let duplicateKind = '';
+            for (const item of actorRecords()) {
+                const kind = semanticDuplicateKind(registry, item, candidateShape);
+                if (!kind) continue;
+                if (kind === 'relational_milestone'
+                    && relationalMergeDirection(item, candidateShape) === 'candidate_umbrella'
+                    && (item.locked === true || item.origin === 'manual')) {
+                    // A locked/manual milestone cannot be rewritten into a
+                    // broader model-generated goal. Keep the umbrella as its
+                    // own linked record instead of discarding it.
+                    continue;
+                }
+                duplicateStored = item;
+                duplicateKind = kind;
+                break;
+            }
             if (duplicateStored) {
                 const duplicateIndex = list.findIndex(item => item.id === duplicateStored.id);
                 if (duplicateIndex >= 0) {
                     const current = list[duplicateIndex];
+                    const preserveRelationalUmbrella = duplicateKind === 'relational_milestone';
+                    const promoteCandidateUmbrella = preserveRelationalUmbrella
+                        && relationalMergeDirection(current, candidateShape) === 'candidate_umbrella';
                     const proposedProgress = INTENTION_PROGRESS.includes(raw?.progressStage) ? raw.progressStage : '';
                     const proposedNote = String(raw?.progressNote || raw?.evidenceSummary || '').trim();
                     const progressRank = { unattempted: 0, prepared: 1, attempted: 2, progressed: 3, blocked: 3, failed: 4, fulfilled: 5 };
                     const evidenceMessages = evidence.flatMap(item => [item?.start, item?.end]).filter(Number.isInteger);
                     const latestEvidenceMessage = evidenceMessages.length ? Math.max(...evidenceMessages) : null;
+                    const relatedEventIds = mergeModelLists(
+                        current.relatedEventIds,
+                        coerceStringList(raw.relatedEventIds).filter(id => packet.eventIds.includes(id))
+                    );
+                    const relatedCommunityIds = mergeModelLists(
+                        current.relatedCommunityIds,
+                        coerceStringList(raw.relatedCommunityIds).filter(id => packet.communityIds.includes(id))
+                    );
                     const merged = {
                         ...current,
                         basis: [...(current.basis || []), ...basis],
                         evidenceRanges: [...(current.evidenceRanges || []), ...evidence],
-                        nextAction: current.nextAction || nextAction,
-                        strategy: current.strategy || strategy,
+                        relatedEventIds,
+                        relatedCommunityIds,
+                        objective: promoteCandidateUmbrella ? objective : current.objective,
+                        type: promoteCandidateUmbrella ? type : current.type,
+                        domain: promoteCandidateUmbrella ? candidateShape.domain : current.domain,
+                        nextAction: promoteCandidateUmbrella
+                            ? nextAction
+                            : (preserveRelationalUmbrella ? current.nextAction : (current.nextAction || nextAction)),
+                        strategy: promoteCandidateUmbrella
+                            ? strategy
+                            : (preserveRelationalUmbrella ? current.strategy : (current.strategy || strategy)),
                         confidence: CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[current.confidence] ? confidence : current.confidence,
                         commitment: CONFIDENCE_RANK[raw?.commitment] > CONFIDENCE_RANK[current.commitment] ? raw.commitment : current.commitment,
                         lastReviewedMessage: mode === 'backfill' ? current.lastReviewedMessage : messageCount,
@@ -3261,7 +3357,7 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                             ? (latestEvidenceMessage ?? current.lastReinforcedMessage)
                             : messageCount
                     };
-                    if (proposedNote && (progressRank[proposedProgress] ?? -1) >= (progressRank[current.progressStage] ?? 0)) {
+                    if (!preserveRelationalUmbrella && proposedNote && (progressRank[proposedProgress] ?? -1) >= (progressRank[current.progressStage] ?? 0)) {
                         merged.progressStage = proposedProgress || current.progressStage;
                         merged.progressNote = proposedNote;
                         if (['failed', 'fulfilled'].includes(merged.progressStage)) {
@@ -3271,20 +3367,35 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                     }
                     list[duplicateIndex] = normalizeHiddenIntention(merged);
                     changed.push(current.id);
-                    diagnostics.updatesApplied += 1;
                     diagnostics.duplicatesMerged += 1;
-                    dlog(`[NWST HiddenIntentions] Merged duplicate addition into ${current.id} for ${actor.actor}.`);
+                    dlog(`[NWST HiddenIntentions] Merged ${duplicateKind} addition into ${current.id} for ${actor.actor}.`);
                 }
                 continue;
             }
-            const duplicateCandidate = candidateEntries.find(entry => recordsSemanticallyDuplicate(registry, entry.record, candidateShape));
+            const duplicateCandidate = candidateEntries
+                .map(entry => ({ entry, kind: semanticDuplicateKind(registry, entry.record, candidateShape) }))
+                .find(match => Boolean(match.kind));
             if (duplicateCandidate) {
-                duplicateCandidate.record = normalizeHiddenIntention({
-                    ...duplicateCandidate.record,
-                    basis: [...(duplicateCandidate.record.basis || []), ...basis],
-                    evidenceRanges: [...(duplicateCandidate.record.evidenceRanges || []), ...evidence],
-                    nextAction: duplicateCandidate.record.nextAction || nextAction,
-                    strategy: duplicateCandidate.record.strategy || strategy
+                const prior = duplicateCandidate.entry.record;
+                const promoteCandidateUmbrella = duplicateCandidate.kind === 'relational_milestone'
+                    && relationalMergeDirection(prior, candidateShape) === 'candidate_umbrella';
+                duplicateCandidate.entry.record = normalizeHiddenIntention({
+                    ...prior,
+                    objective: promoteCandidateUmbrella ? objective : prior.objective,
+                    type: promoteCandidateUmbrella ? type : prior.type,
+                    domain: promoteCandidateUmbrella ? candidateShape.domain : prior.domain,
+                    basis: [...(prior.basis || []), ...basis],
+                    evidenceRanges: [...(prior.evidenceRanges || []), ...evidence],
+                    relatedEventIds: mergeModelLists(
+                        prior.relatedEventIds,
+                        coerceStringList(raw.relatedEventIds).filter(id => packet.eventIds.includes(id))
+                    ),
+                    relatedCommunityIds: mergeModelLists(
+                        prior.relatedCommunityIds,
+                        coerceStringList(raw.relatedCommunityIds).filter(id => packet.communityIds.includes(id))
+                    ),
+                    nextAction: promoteCandidateUmbrella ? nextAction : (prior.nextAction || nextAction),
+                    strategy: promoteCandidateUmbrella ? strategy : (prior.strategy || strategy)
                 });
                 diagnostics.duplicatesMerged += 1;
                 continue;

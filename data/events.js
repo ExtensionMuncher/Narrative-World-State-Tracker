@@ -30,14 +30,15 @@
 
 import {
     getChatData,
-    setChatData
+    setChatData,
+    mutateChatData
 } from './storage.js';
 
 import { getCurrentDay, getCalendarConfig } from './worldState.js';
 import { extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, parseCurrentCalendarDate, monthLengthsFor, weekdayIndexFromDisplay } from '../lib/calendarMath.js';
 import { getNotebook } from './notebook.js';
 import { dlog } from "../lib/debug.js";
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 
 export const PERSISTENT_EVENT_TIER = 'persistent';
 export const MAX_ACTIVE_PERSISTENT_EVENTS = 3;
@@ -183,7 +184,7 @@ export async function notifyHiddenIntentionsOfEventChange(chatId, event, reason,
                 : Array.from(new Set([...(intention.relatedEventIds || []), event.id])).filter(Boolean);
             await updateHiddenIntention(chatId, intention.id, { relatedEventIds: related });
         }
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.88');
         await markHiddenIntentionsDirty(chatId, actors, reason, { worldDirty: event?.isNPC !== true });
     } catch (e) {
         dlog('[NWST Events] Hidden Intentions event notice skipped:', e);
@@ -225,67 +226,69 @@ export async function saveAllEvents(chatId, events) {
  */
 export async function reconcileEventTiers(chatId, options = {}) {
     const markMissed = options.markMissed !== false;
-    const events = getAllEvents(chatId);
     const currentDay = getCurrentDay(chatId) || {};
     const dayCount = Number.isInteger(currentDay.dayCount) ? currentDay.dayCount : null;
     const elapsed = Number.isInteger(currentDay.elapsedStoryDays) ? currentDay.elapsedStoryDays : 0;
-    const beforeOrder = events.map(event => event.id).join('\u0000');
     let retiered = 0;
     let missed = 0;
+    let reordered = false;
+    let changed = false;
+    await mutateChatData(chatId, 'events', events => {
+        const beforeOrder = events.map(event => event.id).join('\u0000');
+        for (const event of events) {
+            if (event.status !== 'pending' && event.status !== 'inprogress') continue;
+            if (isPersistentEvent(event)) continue;
+            if (typeof event.scheduledElapsedStart !== 'number') continue;
 
-    for (const event of events) {
-        if (event.status !== 'pending' && event.status !== 'inprogress') continue;
-        if (isPersistentEvent(event)) continue;
-        if (typeof event.scheduledElapsedStart !== 'number') continue;
+            const target = classifyScheduledEventTier(
+                chatId,
+                event.scheduledElapsedStart,
+                typeof event.scheduledElapsedEnd === 'number' ? event.scheduledElapsedEnd : event.scheduledElapsedStart
+            );
+            if (!target) continue;
 
-        const target = classifyScheduledEventTier(
-            chatId,
-            event.scheduledElapsedStart,
-            typeof event.scheduledElapsedEnd === 'number' ? event.scheduledElapsedEnd : event.scheduledElapsedStart
-        );
-        if (!target) continue;
+            if (target === 'missed') {
+                // An Event that has already started is not "missed" merely because
+                // the calendar crossed its original start window. Narrative evidence
+                // must resolve or explicitly miss/abort it.
+                if (event.status === 'inprogress') continue;
+                if (!markMissed) continue;
+                event.status = 'missed';
+                if (typeof event.resolveDay !== 'number') event.resolveDay = dayCount;
+                if (typeof event.resolveElapsedDay !== 'number') event.resolveElapsedDay = elapsed;
+                missed++;
+                continue;
+            }
 
-        if (target === 'missed') {
-            // An Event that has already started is not "missed" merely because
-            // the calendar crossed its original start window. Narrative evidence
-            // must resolve or explicitly miss/abort it.
-            if (event.status === 'inprogress') continue;
-            if (!markMissed) continue;
-            event.status = 'missed';
-            if (typeof event.resolveDay !== 'number') event.resolveDay = dayCount;
-            if (typeof event.resolveElapsedDay !== 'number') event.resolveElapsedDay = elapsed;
-            missed++;
-            continue;
+            if (event.tier !== target) {
+                event.tier = target;
+                event.tierSetDay = dayCount;
+                event.tierSetElapsedDay = elapsed;
+                retiered++;
+            }
         }
 
-        if (event.tier !== target) {
-            event.tier = target;
-            event.tierSetDay = dayCount;
-            event.tierSetElapsedDay = elapsed;
-            retiered++;
-        }
-    }
+        // Keep the stored ledger deterministic. Scheduled items are chronological
+        // inside each horizon; undated items retain creation order after them.
+        const tierRank = { immediate: 0, week: 1, month: 2, undetermined: 3, persistent: 4, future: 5 };
+        events.sort((a, b) => {
+            const tierDelta = (tierRank[a.tier] ?? 99) - (tierRank[b.tier] ?? 99);
+            if (tierDelta) return tierDelta;
+            const aStart = typeof a.scheduledElapsedStart === 'number' ? a.scheduledElapsedStart : Number.POSITIVE_INFINITY;
+            const bStart = typeof b.scheduledElapsedStart === 'number' ? b.scheduledElapsedStart : Number.POSITIVE_INFINITY;
+            if (aStart !== bStart) return aStart - bStart;
+            const aEnd = typeof a.scheduledElapsedEnd === 'number' ? a.scheduledElapsedEnd : aStart;
+            const bEnd = typeof b.scheduledElapsedEnd === 'number' ? b.scheduledElapsedEnd : bStart;
+            if (aEnd !== bEnd) return aEnd - bEnd;
+            const timeDelta = Number(a.timestamp || 0) - Number(b.timestamp || 0);
+            if (timeDelta) return timeDelta;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+        });
 
-    // Keep the stored ledger deterministic. Scheduled items are chronological
-    // inside each horizon; undated items retain creation order after them.
-    const tierRank = { immediate: 0, week: 1, month: 2, undetermined: 3, persistent: 4, future: 5 };
-    events.sort((a, b) => {
-        const tierDelta = (tierRank[a.tier] ?? 99) - (tierRank[b.tier] ?? 99);
-        if (tierDelta) return tierDelta;
-        const aStart = typeof a.scheduledElapsedStart === 'number' ? a.scheduledElapsedStart : Number.POSITIVE_INFINITY;
-        const bStart = typeof b.scheduledElapsedStart === 'number' ? b.scheduledElapsedStart : Number.POSITIVE_INFINITY;
-        if (aStart !== bStart) return aStart - bStart;
-        const aEnd = typeof a.scheduledElapsedEnd === 'number' ? a.scheduledElapsedEnd : aStart;
-        const bEnd = typeof b.scheduledElapsedEnd === 'number' ? b.scheduledElapsedEnd : bStart;
-        if (aEnd !== bEnd) return aEnd - bEnd;
-        const timeDelta = Number(a.timestamp || 0) - Number(b.timestamp || 0);
-        if (timeDelta) return timeDelta;
-        return String(a.id || '').localeCompare(String(b.id || ''));
+        reordered = beforeOrder !== events.map(event => event.id).join('\u0000');
+        changed = retiered > 0 || missed > 0 || reordered;
+        return changed ? events : undefined;
     });
-
-    const reordered = beforeOrder !== events.map(event => event.id).join('\u0000');
-    const changed = retiered > 0 || missed > 0 || reordered;
-    if (changed) await saveAllEvents(chatId, events);
     return { retiered, missed, reordered, changed };
 }
 
@@ -359,21 +362,22 @@ export function buildEventRecord(chatId, eventData) {
 }
 
 export async function addEvent(chatId, eventData) {
-    const events = getAllEvents(chatId);
     const newEvent = buildEventRecord(chatId, eventData);
-    if (isPersistentEvent(newEvent)) {
-        if (!newEvent.resolutionCondition) {
-            throw new Error('Persistent events require a resolution condition.');
+    await mutateChatData(chatId, 'events', events => {
+        if (isPersistentEvent(newEvent)) {
+            if (!newEvent.resolutionCondition) {
+                throw new Error('Persistent events require a resolution condition.');
+            }
+            const activePersistent = events.filter(event =>
+                isPersistentEvent(event) && (event.status === 'pending' || event.status === 'inprogress')
+            ).length;
+            if (activePersistent >= MAX_ACTIVE_PERSISTENT_EVENTS) {
+                throw new Error(`Persistent event cap reached (${MAX_ACTIVE_PERSISTENT_EVENTS}). Resolve, replace, or remove one first.`);
+            }
         }
-        const activePersistent = events.filter(event =>
-            isPersistentEvent(event) && (event.status === 'pending' || event.status === 'inprogress')
-        ).length;
-        if (activePersistent >= MAX_ACTIVE_PERSISTENT_EVENTS) {
-            throw new Error(`Persistent event cap reached (${MAX_ACTIVE_PERSISTENT_EVENTS}). Resolve, replace, or remove one first.`);
-        }
-    }
-    events.push(newEvent);
-    await saveAllEvents(chatId, events);
+        events.push(newEvent);
+        return events;
+    });
     await notifyHiddenIntentionsOfEventChange(chatId, newEvent, 'An event was added or approved.');
     return newEvent;
 }
@@ -386,100 +390,106 @@ export async function addEvent(chatId, eventData) {
  * @returns {object|null} The updated event, or null if not found
  */
 export async function updateEvent(chatId, eventId, updates) {
-    const events = getAllEvents(chatId);
-    const index = events.findIndex(e => e.id === eventId);
-    if (index === -1) return null;
+    let found = false;
+    let scheduleChangedForReconcile = false;
+    await mutateChatData(chatId, 'events', events => {
+        const index = events.findIndex(e => e.id === eventId);
+        if (index === -1) return undefined;
+        found = true;
 
-    // Never mutate the caller's object. UI/editor callers may retain it for
-    // post-save verification, and mutation here previously made silent
-    // calendar rewrites difficult to diagnose.
-    updates = { ...(updates || {}) };
-    const previous = events[index];
-    const explicitTierChange = updates.tier !== undefined && updates.tier !== previous.tier;
-    const nextTier = updates.tier !== undefined ? updates.tier : previous.tier;
-    const nextPersistent = nextTier === PERSISTENT_EVENT_TIER;
-    let scheduleChanged = updates.scheduledDate !== undefined && updates.scheduledDate !== previous.scheduledDate;
+        // Never mutate the caller's object. UI/editor callers may retain it for
+        // post-save verification, and mutation here previously made silent
+        // calendar rewrites difficult to diagnose.
+        updates = { ...(updates || {}) };
+        const previous = events[index];
+        const explicitTierChange = updates.tier !== undefined && updates.tier !== previous.tier;
+        const nextTier = updates.tier !== undefined ? updates.tier : previous.tier;
+        const nextPersistent = nextTier === PERSISTENT_EVENT_TIER;
+        let scheduleChanged = updates.scheduledDate !== undefined && updates.scheduledDate !== previous.scheduledDate;
 
-    if (nextPersistent) {
-        const nextCondition = updates.resolutionCondition !== undefined
-            ? normalizeResolutionCondition(updates.resolutionCondition)
-            : normalizeResolutionCondition(previous.resolutionCondition);
-        if (!nextCondition) throw new Error('Persistent events require a resolution condition.');
-        if (nextCondition !== normalizeResolutionCondition(previous.resolutionCondition)) {
-            // Evidence for the old condition cannot authorize the edited condition.
+        if (nextPersistent) {
+            const nextCondition = updates.resolutionCondition !== undefined
+                ? normalizeResolutionCondition(updates.resolutionCondition)
+                : normalizeResolutionCondition(previous.resolutionCondition);
+            if (!nextCondition) throw new Error('Persistent events require a resolution condition.');
+            if (nextCondition !== normalizeResolutionCondition(previous.resolutionCondition)) {
+                // Evidence for the old condition cannot authorize the edited condition.
+                updates.persistentResolutionFlag = null;
+            }
+            updates.resolutionCondition = nextCondition;
+            updates.scheduledDate = null;
+            updates.scheduledElapsedStart = null;
+            updates.scheduledElapsedEnd = null;
+            scheduleChanged = false;
+            const nextActive = ['pending', 'inprogress'].includes(updates.status ?? previous.status);
+            const previousActive = isPersistentEvent(previous) && ['pending', 'inprogress'].includes(previous.status);
+            if (nextActive && !previousActive) {
+                const activePersistent = events.filter((event, i) => i !== index
+                    && isPersistentEvent(event)
+                    && (event.status === 'pending' || event.status === 'inprogress')).length;
+                if (activePersistent >= MAX_ACTIVE_PERSISTENT_EVENTS) {
+                    throw new Error(`Persistent event cap reached (${MAX_ACTIVE_PERSISTENT_EVENTS}). Resolve, replace, or remove one first.`);
+                }
+            }
+        } else {
+            // Resolution metadata belongs exclusively to Persistent events. Clear it
+            // centrally whenever an event is (or becomes) an ordinary tier so
+            // imports/editors cannot leave a stale hidden condition behind.
+            updates.resolutionCondition = null;
             updates.persistentResolutionFlag = null;
         }
-        updates.resolutionCondition = nextCondition;
-        updates.scheduledDate = null;
-        updates.scheduledElapsedStart = null;
-        updates.scheduledElapsedEnd = null;
-        scheduleChanged = false;
-        const nextActive = ['pending', 'inprogress'].includes(updates.status ?? previous.status);
-        const previousActive = isPersistentEvent(previous) && ['pending', 'inprogress'].includes(previous.status);
-        if (nextActive && !previousActive) {
-            const activePersistent = events.filter((event, i) => i !== index
-                && isPersistentEvent(event)
-                && (event.status === 'pending' || event.status === 'inprogress')).length;
-            if (activePersistent >= MAX_ACTIVE_PERSISTENT_EVENTS) {
-                throw new Error(`Persistent event cap reached (${MAX_ACTIVE_PERSISTENT_EVENTS}). Resolve, replace, or remove one first.`);
+
+        const nextIsNPC = updates.isNPC !== undefined ? coerceEventBoolean(updates.isNPC) : coerceEventBoolean(previous.isNPC);
+        const nextParticipants = updates.participants !== undefined
+            ? normalizeParticipantArray(updates.participants)
+            : normalizeParticipantArray(previous.participants);
+        if (updates.participants !== undefined) updates.participants = nextParticipants;
+        if (updates.isNPC !== undefined) updates.isNPC = nextIsNPC;
+
+        // Re-stamp the in-tier age whenever the tier actually changes (unless the
+        // caller supplied an explicit stamp).
+        if (explicitTierChange && updates.tierSetElapsedDay === undefined) {
+            try {
+                const day = getCurrentDay(chatId);
+                updates = {
+                    ...updates,
+                    tierSetDay: (day && typeof day.dayCount === 'number') ? day.dayCount : null,
+                    tierSetElapsedDay: (day && Number.isInteger(day.elapsedStoryDays)) ? day.elapsedStoryDays : 0
+                };
+            } catch (e) { /* non-fatal */ }
+        }
+
+        // A changed schedule is resolved immediately against the current cyclical
+        // calendar position, then stored as a one-time elapsed occurrence window.
+        if (scheduleChanged) {
+            const window = computeScheduledElapsedWindow(chatId, updates.scheduledDate);
+            updates = { ...updates, scheduledElapsedStart: window.start, scheduledElapsedEnd: window.end };
+
+            // When ONLY the date changed, let the deterministic calendar place it
+            // into the correct visible horizon. When the caller explicitly changed
+            // both date and tier, the explicit tier is a deliberate player edit and
+            // must win for this save instead of being silently overwritten.
+            if (!explicitTierChange) {
+                const scheduledTier = classifyScheduledEventTier(chatId, window.start, window.end);
+                if (scheduledTier && scheduledTier !== 'missed') {
+                    updates = { ...updates, tier: scheduledTier };
+                }
             }
         }
-    } else {
-        // Resolution metadata belongs exclusively to Persistent events. Clear it
-        // centrally whenever an event is (or becomes) an ordinary tier so
-        // imports/editors cannot leave a stale hidden condition behind.
-        updates.resolutionCondition = null;
-        updates.persistentResolutionFlag = null;
-    }
 
-    const nextIsNPC = updates.isNPC !== undefined ? coerceEventBoolean(updates.isNPC) : coerceEventBoolean(previous.isNPC);
-    const nextParticipants = updates.participants !== undefined
-        ? normalizeParticipantArray(updates.participants)
-        : normalizeParticipantArray(previous.participants);
-    if (updates.participants !== undefined) updates.participants = nextParticipants;
-    if (updates.isNPC !== undefined) updates.isNPC = nextIsNPC;
-
-    // Re-stamp the in-tier age whenever the tier actually changes (unless the
-    // caller supplied an explicit stamp).
-    if (explicitTierChange && updates.tierSetElapsedDay === undefined) {
-        try {
-            const day = getCurrentDay(chatId);
-            updates = {
-                ...updates,
-                tierSetDay: (day && typeof day.dayCount === 'number') ? day.dayCount : null,
-                tierSetElapsedDay: (day && Number.isInteger(day.elapsedStoryDays)) ? day.elapsedStoryDays : 0
-            };
-        } catch (e) { /* non-fatal */ }
-    }
-
-    // A changed schedule is resolved immediately against the current cyclical
-    // calendar position, then stored as a one-time elapsed occurrence window.
-    if (scheduleChanged) {
-        const window = computeScheduledElapsedWindow(chatId, updates.scheduledDate);
-        updates = { ...updates, scheduledElapsedStart: window.start, scheduledElapsedEnd: window.end };
-
-        // When ONLY the date changed, let the deterministic calendar place it
-        // into the correct visible horizon. When the caller explicitly changed
-        // both date and tier, the explicit tier is a deliberate player edit and
-        // must win for this save instead of being silently overwritten.
-        if (!explicitTierChange) {
-            const scheduledTier = classifyScheduledEventTier(chatId, window.start, window.end);
-            if (scheduledTier && scheduledTier !== 'missed') {
-                updates = { ...updates, tier: scheduledTier };
-            }
-        }
-    }
-
-    // Do not reclassify an unchanged scheduled date during unrelated edits.
-    // Day Advancement owns the ongoing deterministic horizon roll. This keeps
-    // title/description/participant saves from unexpectedly moving an event,
-    // and lets a manual tier edit actually persist.
-    events[index] = { ...previous, ...updates };
-    await saveAllEvents(chatId, events);
+        // Do not reclassify an unchanged scheduled date during unrelated edits.
+        // Day Advancement owns the ongoing deterministic horizon roll. This keeps
+        // title/description/participant saves from unexpectedly moving an event,
+        // and lets a manual tier edit actually persist.
+        events[index] = { ...previous, ...updates };
+        scheduleChangedForReconcile = scheduleChanged && !explicitTierChange;
+        return events;
+    });
+    if (!found) return null;
     // A schedule edit takes effect across the whole ledger immediately. Manual
     // tier-only edits remain deliberate and are not overwritten until the next
     // explicit reconciliation/day boundary.
-    if (scheduleChanged && !explicitTierChange) await reconcileEventTiers(chatId);
+    if (scheduleChangedForReconcile) await reconcileEventTiers(chatId);
     const persisted = getEventById(chatId, eventId);
     await notifyHiddenIntentionsOfEventChange(chatId, persisted, 'An event changed status, timing, or content.');
     return persisted;
@@ -492,13 +502,14 @@ export async function updateEvent(chatId, eventId, updates) {
  * @returns {boolean} True if deleted, false if not found
  */
 export async function deleteEvent(chatId, eventId) {
-    const events = getAllEvents(chatId);
-    const index = events.findIndex(e => e.id === eventId);
-    if (index === -1) return false;
-
-    const removed = events[index];
-    events.splice(index, 1);
-    await saveAllEvents(chatId, events);
+    let removed = null;
+    await mutateChatData(chatId, 'events', events => {
+        const index = events.findIndex(e => e.id === eventId);
+        if (index === -1) return undefined;
+        [removed] = events.splice(index, 1);
+        return events;
+    });
+    if (!removed) return false;
     await notifyHiddenIntentionsOfEventChange(chatId, removed, 'A related event was deleted or dismissed.', { removeLink: true });
     return true;
 }

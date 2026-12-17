@@ -18,12 +18,12 @@ import { hasExplicitNarrativeEvidence } from './persistentEvidence.js';
 
 import { generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.3.69';
+import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.88';
 import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js';
 import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js';
 import { getTrackedEvents } from '../data/events.js';
 import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js';
-import { beginMutationBatch, recordMutation, commitMutationBatch } from '../data/notebookHistory.js';
+import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js';
 import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js';
 import { getAllCommunities, updateCommunitySummary, updateCommunityMembers, addCommunity } from '../data/communities.js';
 import { resolveProfile } from './connections.js';
@@ -36,7 +36,7 @@ import { dlog } from "../lib/debug.js";
 import { completeEventParticipants } from './eventParticipants.js';
 import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
 import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js';
-import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js';
+import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.3.88';
 import { getChatData, setChatData } from '../data/storage.js';
 import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js';
 import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js';
@@ -90,8 +90,22 @@ let _scannerStateChatId = null;
 
 const SCAN_ABORTED_CHAT_CHANGE = 'chat-changed';
 
-function isExpectedChat(chatId) {
-    return Boolean(chatId) && getChatId() === chatId;
+function isExpectedChat(expected) {
+    if (expected && typeof expected === 'object') return isChatScopeActive(expected);
+    return Boolean(expected) && getChatId() === expected;
+}
+
+function assertExpectedChat(scope) {
+    if (isExpectedChat(scope)) return;
+    const error = new Error('The active conversation changed while the Scanner was running.');
+    error.code = 'NWST_SCANNER_CHAT_CHANGED';
+    throw error;
+}
+
+async function awaitForChat(promise, scope) {
+    const value = await promise;
+    assertExpectedChat(scope);
+    return value;
 }
 
 function saveScannerState() {
@@ -1144,7 +1158,8 @@ export async function runScan(windowSize = 0, startIndex = null) {
     isScanning = true;
     emitScannerHealth();
     dlog('[NWST Scanner] Running scan...');
-    const chatId = getChatId();
+    const chatScope = captureChatScope();
+    const chatId = chatScope?.chatId || null;
 
     try {
         if (!chatId) { markScanFailure('No active chat detected.'); return false; }
@@ -1174,14 +1189,10 @@ export async function runScan(windowSize = 0, startIndex = null) {
         const worldCommunityPrompt = buildWorldCommunityPrompt(worldState, communities, worldEvidenceSources);
 
         dlog('[NWST Scanner] Calling Planning LLM for detailed continuity...');
-        const response = await generateWithProfile(profile, [
+        const response = await awaitForChat(generateWithProfile(profile, [
             { role: 'system', content: SCANNER_SYSTEM_PROMPT },
             { role: 'user', content: userPrompt }
-        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-        if (!isExpectedChat(chatId)) {
-            dlog('[NWST Scanner] Active chat changed during detailed scan; discarding stale result.');
-            return SCAN_ABORTED_CHAT_CHANGE;
-        }
+        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY }), chatScope);
         if (!response) {
             dlog('[NWST Scanner] Empty detailed-continuity response.');
             markScanFailure('Planning LLM returned an empty detailed-continuity response.', Number.isInteger(startIndex) ? startIndex : null, Number.isInteger(startIndex) ? startIndex + effectiveWindow : null);
@@ -1189,14 +1200,10 @@ export async function runScan(windowSize = 0, startIndex = null) {
         }
 
         dlog('[NWST Scanner] Calling Planning LLM for World/Community maintenance...');
-        const worldCommunityResponse = await generateWithProfile(profile, [
+        const worldCommunityResponse = await awaitForChat(generateWithProfile(profile, [
             { role: 'system', content: WORLD_COMMUNITY_SYSTEM_PROMPT },
             { role: 'user', content: worldCommunityPrompt }
-        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-        if (!isExpectedChat(chatId)) {
-            dlog('[NWST Scanner] Active chat changed during World/Community scan; discarding stale result.');
-            return SCAN_ABORTED_CHAT_CHANGE;
-        }
+        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY }), chatScope);
         if (!worldCommunityResponse) {
             dlog('[NWST Scanner] Empty World/Community response.');
             markScanFailure('Planning LLM returned an empty World/Community response.', Number.isInteger(startIndex) ? startIndex : null, Number.isInteger(startIndex) ? startIndex + effectiveWindow : null);
@@ -1215,12 +1222,9 @@ export async function runScan(windowSize = 0, startIndex = null) {
             return false;
         }
 
-        const detailedUpdates = await applyScanResults(chatId, parsedScan, recentMessages);
-        if (!isExpectedChat(chatId)) return SCAN_ABORTED_CHAT_CHANGE;
-        const worldCommunityUpdates = await applyWorldCommunityResults(chatId, parsedWorldCommunity, worldEvidenceSources, recentMessages, communities);
-        if (!isExpectedChat(chatId)) return SCAN_ABORTED_CHAT_CHANGE;
-        await markHiddenIntentionsFromScan(chatId, recentMessages, parsedScan, parsedWorldCommunity);
-        if (!isExpectedChat(chatId)) return SCAN_ABORTED_CHAT_CHANGE;
+        const detailedUpdates = await awaitForChat(applyScanResults(chatId, parsedScan, recentMessages, chatScope), chatScope);
+        const worldCommunityUpdates = await awaitForChat(applyWorldCommunityResults(chatId, parsedWorldCommunity, worldEvidenceSources, recentMessages, communities, chatScope), chatScope);
+        await awaitForChat(markHiddenIntentionsFromScan(chatId, recentMessages, parsedScan, parsedWorldCommunity), chatScope);
         const hadUpdates = detailedUpdates || worldCommunityUpdates;
 
         if (hadUpdates) {
@@ -1231,25 +1235,24 @@ export async function runScan(windowSize = 0, startIndex = null) {
         }
 
         // Run narrative consistency check (secrets monitoring)
-        await runConsistencyCheck({ expectedChatId: chatId });
-        if (!isExpectedChat(chatId)) return SCAN_ABORTED_CHAT_CHANGE;
+        await awaitForChat(runConsistencyCheck({ expectedChatId: chatId }), chatScope);
 
         // ── Auto-reconcile cadence (Tier 3) ────────────────────────────────
         // Runs the notebook tidy pass every N scans, if enabled (0 = off, manual
         // only). Counted in chatMetadata so it survives reloads.
         try {
             const reconcileCadence = getReconcileCadence();
-            if (reconcileCadence > 0 && isExpectedChat(chatId)) {
+            if (reconcileCadence > 0 && isExpectedChat(chatScope)) {
                 {
                     const count = (getChatData(chatId, 'scansSinceReconcile') || 0) + 1;
                     if (count >= reconcileCadence) {
-                        await setChatData(chatId, 'scansSinceReconcile', 0);
-                        await runNotebookReconcile(chatId);
+                        await awaitForChat(setChatData(chatId, 'scansSinceReconcile', 0), chatScope);
+                        await awaitForChat(runNotebookReconcile(chatId), chatScope);
                         if (typeof window?.nwstRefreshTabs === 'function') {
                             window.nwstRefreshTabs('notebook');
                         }
                     } else {
-                        await setChatData(chatId, 'scansSinceReconcile', count);
+                        await awaitForChat(setChatData(chatId, 'scansSinceReconcile', count), chatScope);
                     }
                 }
             }
@@ -1257,15 +1260,14 @@ export async function runScan(windowSize = 0, startIndex = null) {
             console.error('[NWST Scanner] Auto-reconcile failed:', e);
         }
 
-        if (!isExpectedChat(chatId)) return SCAN_ABORTED_CHAT_CHANGE;
+        if (!isExpectedChat(chatScope)) return SCAN_ABORTED_CHAT_CHANGE;
         dlog('[NWST Scanner] Scan complete.');
         const rangeStart = Number.isInteger(startIndex) ? startIndex : Math.max(0, getCurrentMessageCount() - recentMessages.length);
         markScanSuccess(rangeStart, rangeStart + recentMessages.length);
         return true;
 
     } catch (err) {
-        const activeChatId = getChatId();
-        if (chatId && activeChatId !== chatId) {
+        if (chatId && (!isExpectedChat(chatScope) || err?.code === 'NWST_SCANNER_CHAT_CHANGED' || err?.code === 'NWST_CHAT_CHANGED')) {
             dlog('[NWST Scanner] Scan aborted after chat change; stale error/state ignored.');
             return SCAN_ABORTED_CHAT_CHANGE;
         }
@@ -1277,8 +1279,12 @@ export async function runScan(windowSize = 0, startIndex = null) {
         // mutations, preserve the accumulated Undo record even though the
         // cadence window itself remains uncommitted and will be retried. A
         // normal successful apply already commits and leaves this as a no-op.
-        try { await commitMutationBatch(); } catch (e) {
-            console.warn('[NWST Scanner] Could not finalize partial Notebook mutation history:', e);
+        if (isExpectedChat(chatScope)) {
+            try { await commitMutationBatch(); } catch (e) {
+                console.warn('[NWST Scanner] Could not finalize partial Notebook mutation history:', e);
+            }
+        } else {
+            discardMutationBatch();
         }
         isScanning = false;
         emitScannerHealth();
@@ -1543,26 +1549,27 @@ function uniqueShortFullMatch(current, existing, incoming) {
     return candidates.length === 1;
 }
 
-async function upsertAliasAwareCoreBullet(chatId, field, bullet) {
+async function upsertAliasAwareCoreBullet(chatId, field, bullet, chatScope) {
     const current = getCoreField(chatId, field) || [];
     const removed = current.filter(existing => sameNamedEntity(chatId, existing, bullet) || uniqueShortFullMatch(current, existing, bullet));
     const kept = current.filter(existing => !removed.includes(existing));
     if (!kept.includes(bullet)) kept.push(bullet);
     if (removed.length === 0 && current.includes(bullet)) return { removed: [], added: [] };
-    await replaceCoreFieldQuiet(chatId, field, kept);
+    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept), chatScope);
     return { removed, added: current.includes(bullet) ? [] : [bullet] };
 }
 
-async function upsertAliasAwareMysteryBullet(chatId, field, bullet) {
+async function upsertAliasAwareMysteryBullet(chatId, field, bullet, chatScope) {
     const current = getMysteryField(chatId, field) || [];
     const removed = current.filter(existing => sameNamedEntity(chatId, existing, bullet) || uniqueShortFullMatch(current, existing, bullet));
     const kept = current.filter(existing => !removed.includes(existing));
     if (!kept.includes(bullet)) kept.push(bullet);
-    return await replaceMysteryFieldDiff(chatId, field, kept);
+    return await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept), chatScope);
 }
 
 /** Apply the detailed continuity result after both cadence calls parsed. */
-async function applyScanResults(chatId, result, recentMessages = []) {
+async function applyScanResults(chatId, result, recentMessages = [], chatScope = captureChatScope()) {
+    assertExpectedChat(chatScope);
     if (!result || result.noChanges === true) {
         dlog('[NWST Scanner] Detailed continuity call indicated no changes needed.');
         return false;
@@ -1592,7 +1599,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 const current = getCoreField(chatId, field) || [];
                 const kept = current.filter(text => !removedTexts.includes(text));
                 if (kept.length !== current.length) {
-                    await replaceCoreFieldQuiet(chatId, field, kept);
+                    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept), chatScope);
                     recordMutation('core', field, removedTexts, []);
                     hadUpdates = true;
                 }
@@ -1600,7 +1607,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 const current = getMysteryField(chatId, field) || [];
                 const kept = current.filter(text => !removedTexts.includes(text));
                 if (kept.length !== current.length) {
-                    const diff = await replaceMysteryFieldDiff(chatId, field, kept);
+                    const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept), chatScope);
                     if (diff && diff.removed.length) recordMutation('mystery', field, diff.removed, diff.added);
                     hadUpdates = true;
                 }
@@ -1621,13 +1628,13 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                     if (field === 'offscreenPressure') {
                         // Source-keyed and alias-aware: "Alden" and "Alden Vale"
                         // cannot accumulate two concurrent pressure entries.
-                        const diff = await upsertAliasAwareCoreBullet(chatId, field, bullet.trim());
+                        const diff = await upsertAliasAwareCoreBullet(chatId, field, bullet.trim(), chatScope);
                         if (diff && (diff.removed.length || diff.added.length)) recordMutation('core', field, diff.removed, diff.added);
                     } else {
                         const trimmed = bullet.trim();
                         const current = getCoreField(chatId, field) || [];
                         if (current.includes(trimmed)) continue; // retry-safe after a partial cadence failure
-                        await addCoreBullet(chatId, field, trimmed);
+                        await awaitForChat(addCoreBullet(chatId, field, trimmed), chatScope);
                     }
                     hadUpdates = true;
                 }
@@ -1643,18 +1650,18 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                     if (field === 'characterWhereabouts') {
                         // A character has ONE latest-known location. Resolve aliases and
                         // short/full-name variants before replacing the old entry.
-                        const diff = await upsertAliasAwareMysteryBullet(chatId, field, bullet.trim());
+                        const diff = await upsertAliasAwareMysteryBullet(chatId, field, bullet.trim(), chatScope);
                         if (diff && (diff.removed.length || diff.added.length)) recordMutation('mystery', field, diff.removed, diff.added);
                     } else if (field === 'currentToneAtmosphere') {
                         // There is ONE current tone — replace, don't accumulate a
                         // history of every tone the story has ever had.
-                        const diff = await replaceMysteryFieldDiff(chatId, field, [bullet.trim()]);
+                        const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, [bullet.trim()]), chatScope);
                         if (diff && (diff.removed.length || diff.added.length)) recordMutation('mystery', field, diff.removed, diff.added);
                     } else {
                         const trimmed = bullet.trim();
                         const current = getMysteryField(chatId, field) || [];
                         if (current.includes(trimmed)) continue; // retry-safe after a partial cadence failure
-                        await addMysteryBullet(chatId, field, trimmed);
+                        await awaitForChat(addMysteryBullet(chatId, field, trimmed), chatScope);
                     }
                     hadUpdates = true;
                 }
@@ -1673,7 +1680,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
             const removed = current.filter(b => resolvedLower.includes((b || '').toLowerCase().trim()));
             if (removed.length > 0) {
                 const kept = current.filter(b => !removed.includes(b));
-                await replaceCoreFieldQuiet(chatId, threadField, kept);
+                await awaitForChat(replaceCoreFieldQuiet(chatId, threadField, kept), chatScope);
                 recordMutation('core', threadField, removed, []);
                 hadUpdates = true;
                 dlog(`[NWST Scanner] Removed ${removed.length} resolved thread(s) from ${threadField}`);
@@ -1689,7 +1696,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
     const evUpdates = result.eventUpdates || null;
     if (evUpdates && typeof evUpdates === 'object') {
         try {
-            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await import('../data/events.js');
+            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js'), chatScope);
             // Identical call to the prompt builder's — same list, same order.
             const activeList = getTrackedEvents(chatId);
             const byRef = new Map();
@@ -1707,13 +1714,13 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                     dlog(`[NWST Scanner] Rejected weak/unverifiable Persistent resolution for "${ev?.title || '(unknown)'}".`);
                     continue;
                 }
-                await updateEvt(chatId, ev.id, {
+                await awaitForChat(updateEvt(chatId, ev.id, {
                     persistentResolutionFlag: {
                         evidence: evidence.slice(0, 500),
                         condition: String(ev.resolutionCondition).slice(0, 600),
                         ts: Date.now()
                     }
-                });
+                }), chatScope);
                 dlog(`[NWST Scanner] Persistent resolution evidence queued for review: "${ev.title}"`);
                 hadUpdates = true;
             }
@@ -1726,21 +1733,21 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
                 if (ev.status === 'resolved' || ev.status === 'missed') continue;
-                await setEvtStatus(chatId, ev.id, 'inprogress');
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'inprogress'), chatScope);
                 dlog(`[NWST Scanner] Event advanced to in-progress by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
             for (const ref of (Array.isArray(evUpdates.resolved) ? evUpdates.resolved : [])) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
-                await setEvtStatus(chatId, ev.id, 'resolved');
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'resolved'), chatScope);
                 dlog(`[NWST Scanner] Event resolved by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
             for (const ref of (Array.isArray(evUpdates.missed) ? evUpdates.missed : [])) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
-                await setEvtStatus(chatId, ev.id, 'missed');
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'missed'), chatScope);
                 dlog(`[NWST Scanner] Event marked missed by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
@@ -1751,11 +1758,12 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 if (ev.tier === 'undetermined' || ev.tier === 'persistent') continue;
                 if (ev.scheduledDate || typeof ev.scheduledElapsedStart === 'number') continue;
                 if (!VALID_TIERS.includes(tier) || ev.tier === tier) continue;
-                await updateEvt(chatId, ev.id, { tier });
+                await awaitForChat(updateEvt(chatId, ev.id, { tier }), chatScope);
                 dlog(`[NWST Scanner] Event tier corrected by scan: "${ev.title}" → ${tier}`);
                 hadUpdates = true;
             }
         } catch (e) {
+            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
             console.warn('[NWST Scanner] Failed to apply event updates:', e);
         }
     }
@@ -1781,7 +1789,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
         .slice(0, 2);
     if (persistentProposals.length > 0) {
         try {
-            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js');
+            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js'), chatScope);
             const existing = getChatData(chatId, 'pendingEvents') || [];
             const activePersistent = getActivePersistentEvents(chatId).length;
             const pendingPersistent = existing.filter(event => event?.tier === 'persistent').length;
@@ -1818,8 +1826,9 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 slots--;
                 hadUpdates = true;
             }
-            await setChatData(chatId, 'pendingEvents', existing.slice(-100));
+            await awaitForChat(setChatData(chatId, 'pendingEvents', existing.slice(-100)), chatScope);
         } catch (e) {
+            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
             console.warn('[NWST Scanner] Failed to stage Persistent event proposals:', e);
         }
     }
@@ -1844,11 +1853,11 @@ async function applyScanResults(chatId, result, recentMessages = []) {
             return true;
         });
     if (detectedEvents.length > 0) {
-        const participantResult = await completeEventParticipants(chatId, detectedEvents.map(event => ({
+        const participantResult = await awaitForChat(completeEventParticipants(chatId, detectedEvents.map(event => ({
             ...event,
             isNPC: true,
             npcOrigin: 'detected'
-        })), { communities: getAllCommunities(chatId) || [], notebook: getNotebook(chatId) });
+        })), { communities: getAllCommunities(chatId) || [], notebook: getNotebook(chatId) }), chatScope);
         detectedEvents = participantResult.events;
         if (participantResult.invalidNPC.length) {
             console.warn('[NWST Scanner] Preserving detected NPC event(s) that still need participant review:', participantResult.invalidNPC);
@@ -1856,7 +1865,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
         // Store proposed events in a staging area for UI review
         // The UI will display these with approve/dismiss options
         try {
-            if (!isExpectedChat(chatId)) return hadUpdates;
+            if (!isExpectedChat(chatScope)) return hadUpdates;
             const existing = getChatData(chatId, 'pendingEvents') || [];
             const existingTitles = new Set(existing.map(e => e.title?.toLowerCase().trim()));
             let unresolvedStored = 0;
@@ -1878,13 +1887,14 @@ async function applyScanResults(chatId, result, recentMessages = []) {
             // An unattended cadence scanner must not grow chat metadata without
             // limit if proposals are left unreviewed for a long roleplay.
             const bounded = existing.slice(-100);
-            await setChatData(chatId, 'pendingEvents', bounded);
+            await awaitForChat(setChatData(chatId, 'pendingEvents', bounded), chatScope);
             hadUpdates = true;
             dlog(`[NWST Scanner] ${detectedEvents.length} NPC event(s) proposed for review.`);
             if (unresolvedStored > 0) {
                 nwstToast(`${unresolvedStored} NPC event(s) failed to generate with a named participant. They were preserved for review in Events.`, 'warning');
             }
         } catch (e) {
+            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
             console.error('[NWST Scanner] Failed to store pending events:', e);
         }
     }
@@ -1910,7 +1920,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
             );
             if (isDuplicate) continue;
 
-            await addSecret(chatId, {
+            await awaitForChat(addSecret(chatId, {
                 title: secretData.title.trim(),
                 type: secretData.type || 'character',
                 secret: secretData.secret.trim(),
@@ -1923,7 +1933,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 triggerAnchors: Array.isArray(secretData.triggerAnchors) && secretData.triggerAnchors.length
                     ? { phrases: secretData.triggerAnchors.filter(a => typeof a === 'string' && a.trim()) }
                     : undefined
-            });
+            }), chatScope);
 
             existingTitles.add(titleLower);
             hadUpdates = true;
@@ -1942,7 +1952,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
             const titleLower = rev.title.toLowerCase().trim();
             const match = allSecrets.find(s => (s.title || '').toLowerCase().trim() === titleLower);
             if (match && getSecretStatus(match) === 'active') {
-                await flagSecretForArchive(chatId, match.id, 'revealed', currentMsgIndex);
+                await awaitForChat(flagSecretForArchive(chatId, match.id, 'revealed', currentMsgIndex), chatScope);
                 flaggedCount++;
                 dlog(`[NWST Scanner] Secret flagged as revealed: "${match.title}"`);
             }
@@ -1964,7 +1974,7 @@ async function applyScanResults(chatId, result, recentMessages = []) {
                 // Never-injected secrets use their creation point if available, else skip
                 if (lastInj < 0) continue;
                 if (currentMsgIndex - lastInj >= decayThreshold) {
-                    await flagSecretForArchive(chatId, s.id, 'dormant', currentMsgIndex);
+                    await awaitForChat(flagSecretForArchive(chatId, s.id, 'dormant', currentMsgIndex), chatScope);
                     flaggedCount++;
                     dlog(`[NWST Scanner] Secret flagged as dormant: "${s.title}"`);
                 }
@@ -1981,11 +1991,12 @@ async function applyScanResults(chatId, result, recentMessages = []) {
         );
     }
 
-    await commitMutationBatch();  // finalize undo/redo entry for this scan
+    await awaitForChat(commitMutationBatch(), chatScope);  // finalize undo/redo entry for this scan
     return hadUpdates;
 }
 
-async function applyWorldCommunityResults(chatId, result, evidenceSources, recentMessages, communities) {
+async function applyWorldCommunityResults(chatId, result, evidenceSources, recentMessages, communities, chatScope = captureChatScope()) {
+    assertExpectedChat(chatScope);
     if (!result || result.noChanges === true) {
         dlog('[NWST Scanner] World/Community call indicated no changes needed.');
         return false;
@@ -2023,7 +2034,7 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
                 continue;
             }
         }
-        await updateConditionContent(chatId, condName, content);
+        await awaitForChat(updateConditionContent(chatId, condName, content), chatScope);
         hadUpdates = true;
         dlog(`[NWST Scanner] Updated world condition: ${condName} (${scope}, ${validation.mode})`);
     }
@@ -2034,18 +2045,18 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
         const currentList = getAllCommunities(chatId);
         const existing = currentList.find(c => c.name.toLowerCase() === String(update.name).toLowerCase());
         if (existing) {
-            await updateCommunitySummary(chatId, existing.id, String(update.summary).trim());
+            await awaitForChat(updateCommunitySummary(chatId, existing.id, String(update.summary).trim()), chatScope);
             if (typeof update.members === 'string' && update.members.trim()
                 && update.members.trim() !== (existing.members || '').trim()) {
-                await updateCommunityMembers(chatId, existing.id, update.members.trim());
+                await awaitForChat(updateCommunityMembers(chatId, existing.id, update.members.trim()), chatScope);
                 dlog(`[NWST Scanner] Updated members for community: ${update.name}`);
             }
         } else {
-            await addCommunity(chatId, {
+            await awaitForChat(addCommunity(chatId, {
                 name: String(update.name).trim(),
                 members: typeof update.members === 'string' ? update.members.trim() : '',
                 summary: String(update.summary).trim()
-            });
+            }), chatScope);
         }
         hadUpdates = true;
         dlog(`[NWST Scanner] Updated community durable state: ${update.name}`);

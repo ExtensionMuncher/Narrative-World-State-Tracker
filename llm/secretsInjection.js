@@ -20,7 +20,7 @@
 // formats the winners and tracks last-injection bookkeeping.
 // =============================================================================
 
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 import { isEnabled, isPaused } from '../settings.js';
 import { selectSecretsForInjection } from './secretsScoring.js';
 import { buildAliasRegistry } from '../data/aliasRegistry.js';

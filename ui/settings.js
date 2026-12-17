@@ -42,14 +42,14 @@ import {
 import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js';
 import { download } from '../../../../utils.js';
 import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData } from '../data/storage.js';
-import { runBatchScan } from '../llm/batchScan.js?v=1.3.69';
+import { runBatchScan } from '../llm/batchScan.js?v=1.3.88';
 import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js';
 import { rebaseElapsedStoryDays } from '../data/timeMigration.js';
 import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile, setActiveWeatherProfile, deleteWeatherProfile, makeDefaultWeatherProfile, upsertWeatherProfile, profileSummary, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS, normalizeRegionalHazards } from '../data/severeWeather.js';
 import { analyzeSettingContextToWeatherProfile, analyzeRegionalHazardsForProfiles } from '../llm/weatherProfile.js';
 import { getContextSnapshots, getContextSnapshot, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js';
 import { dlog } from '../lib/debug.js';
-import { startLongOperationToast } from '../utils.js?v=1.3.69';
+import { startLongOperationToast } from '../utils.js?v=1.3.88';
 
 // ── Build the Settings tab HTML ───────────────────────────────────────────
 
@@ -3110,7 +3110,7 @@ function wireSettingsEvents() {
     if (hiGenerateNow) hiGenerateNow.addEventListener('click', async () => {
         hiGenerateNow.disabled = true; const original = hiGenerateNow.textContent; hiGenerateNow.textContent = '⏳ Generating...';
         try {
-            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js');
+            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.3.88');
             await runHiddenIntentionsGenerate({ trigger: 'manual_generate', expectedChatId: getChatId(), force: true });
         } finally {
             hiGenerateNow.disabled = false; hiGenerateNow.textContent = original;
@@ -3120,7 +3120,7 @@ function wireSettingsEvents() {
     if (hiReconcileNow) hiReconcileNow.addEventListener('click', async () => {
         hiReconcileNow.disabled = true; const original = hiReconcileNow.textContent; hiReconcileNow.textContent = '⏳ Reconciling...';
         try {
-            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js');
+            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.3.88');
             await runHiddenIntentionsReconcile({ trigger: 'manual_reconcile', expectedChatId: getChatId(), force: true });
         } finally {
             hiReconcileNow.disabled = false; hiReconcileNow.textContent = original;
@@ -3128,7 +3128,7 @@ function wireSettingsEvents() {
     });
     const hiReport = document.getElementById('nwst-hi-debug-report');
     if (hiReport) hiReport.addEventListener('click', async () => {
-        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js');
+        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
         const ctx = SillyTavern.getContext();
         await ctx.callGenericPopup(`<pre style="white-space:pre-wrap;text-align:left">${escapeHtmlLocal(getHiddenIntentionsDebugReport(getChatId()))}</pre>`, ctx.POPUP_TYPE.TEXT, '', { okButton: 'Close', cancelButton: false, wide: true });
     });
@@ -4256,7 +4256,7 @@ function wireSettingsEvents() {
         await reconcileEventTiers(chatId);
         const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js');
         await repairSecretKnowledgeIntegrity(chatId);
-        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js');
+        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.3.88');
         await purgeUserCharacterIntentions(chatId);
     };
 
@@ -4264,7 +4264,7 @@ function wireSettingsEvents() {
         // Global settings are live runtime controls, not just serialized data.
         // Rebind the scanner from the imported per-chat checkpoint and make the
         // header/prompt injection reflect imported enabled/pause settings now.
-        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.3.69');
+        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.3.88');
         stopScanner();
         if (getSetting('enabled')) {
             if (getSetting('scanPaused')) {
@@ -4357,7 +4357,7 @@ function wireSettingsEvents() {
             // continuing an in-memory cadence from the data that was just erased.
             let scannerModule = null;
             try {
-                scannerModule = await import('../llm/scanner.js?v=1.3.69');
+                scannerModule = await import('../llm/scanner.js?v=1.3.88');
                 scannerModule.stopScanner();
             } catch (error) {
                 console.warn('[NWST Settings] Could not stop scanner before Clear All:', error);
@@ -4490,7 +4490,7 @@ function wireSettingsEvents() {
                 stillRunningMessage: 'Hidden Intentions debug backfill is still running. The LLM is still working; the backfill is just taking a while.',
             });
             try {
-                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js');
+                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
                 await runHiddenIntentionsBackfill({ expectedChatId: chatId, force: true });
                 dlog(`[NWST HiddenIntentions Debug Backfill]
 ${getHiddenIntentionsDebugReport(chatId)}`);
@@ -4514,7 +4514,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             try {
-                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js');
+                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.3.88');
                 const requested = await requestHiddenIntentionsBackfillPause(chatId);
                 if (!requested) nwstToast('No Hidden Intentions backfill is currently running.', 'info');
             } catch (e) {
@@ -4672,7 +4672,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
                 stillRunningMessage: 'Hidden Intentions debug reconciliation is still running. The LLM is still working; the reconciliation is just taking a while.',
             });
             try {
-                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js');
+                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
                 await markHiddenIntentionsDirty(chatId, [], 'Manual Debug reconciliation requested.', { worldDirty: true });
                 const result = await runHiddenIntentionsReconcile({ trigger: 'debug_reconcile', expectedChatId: chatId, force: true, broad: true });
                 if (result?.ran) {
@@ -4792,7 +4792,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanCommunities.textContent = '⏳ Scanning...';
             debugScanCommunities.disabled = true;
             try {
-                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.3.69');
+                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.3.88');
                 const chatId = getChatId();
                 const ctx = SillyTavern.getContext();
                 const messages = (ctx.chat || []).filter(m => !(m.is_system && m.extra?.hidden) && m.extra?.display !== 'none');
@@ -4814,7 +4814,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanWorldState.textContent = '⏳ Scanning...';
             debugScanWorldState.disabled = true;
             try {
-                const { runScan } = await import('../llm/scanner.js?v=1.3.69');
+                const { runScan } = await import('../llm/scanner.js?v=1.3.88');
                 await runScan();
                 nwstToast('World state scan complete.', 'success');
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'world', 'notebook');

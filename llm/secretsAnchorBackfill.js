@@ -12,7 +12,7 @@
 // triggerAnchors where missing; never overwrites anchors a user already set.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { getAllSecrets, updateSecret } from '../data/notebook.js';

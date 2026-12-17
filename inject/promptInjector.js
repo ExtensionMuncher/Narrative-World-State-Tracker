@@ -53,7 +53,7 @@ import {
     getInjectionPlacement, getInjectionDepth, getInjectionDepthRole,
     isEnabled, isPaused, getDensityMode
 } from '../settings.js';
-import { getChatId } from '../utils.js';
+import { getChatId } from '../utils.js?v=1.3.88';
 import { buildSecretsInjection } from '../llm/secretsInjection.js';
 import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js';
 import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js';
