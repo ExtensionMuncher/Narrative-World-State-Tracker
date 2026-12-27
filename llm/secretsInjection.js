@@ -20,7 +20,8 @@
 // formats the winners and tracks last-injection bookkeeping.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
 import { isEnabled, isPaused } from '../settings.js';
 import { selectSecretsForInjection } from './secretsScoring.js';
 import { buildAliasRegistry } from '../data/aliasRegistry.js';
@@ -102,6 +103,13 @@ function describeRelevance(reasons) {
  * Fire-and-forget update of lastInjectionMsgIndex for cooldown/stale tracking.
  */
 function stampInjection(chatId, secrets) {
+    const scope = captureChatScope();
+    if (!scope || scope.chatId !== String(chatId) || getActiveStoryOperation(chatId)) return;
+    const epoch = getStoryOperationEpoch(chatId);
+    const valid = () => isChatScopeActive(scope)
+        && getStoryOperationEpoch(chatId) === epoch
+        && !getActiveStoryOperation(chatId);
+
     let currentMsgIndex = 0;
     try {
         const ctx = SillyTavern.getContext();
@@ -109,23 +117,41 @@ function stampInjection(chatId, secrets) {
     } catch (e) { return; }
     if (currentMsgIndex <= 0) return;
 
+    // Capture identities, never a complete Notebook. A delayed cooldown stamp
+    // must not recreate a deleted/edited secret or replace another writer's HI,
+    // Core, Mystery, or other secrets. Ignore only the cooldown field when
+    // matching an otherwise unchanged selected record.
+    const identity = ({ lastInjectionMsgIndex, ...record }) => JSON.stringify(record);
+    const targets = secrets.filter(secret => secret?.id).map(secret => ({
+        id: secret.id,
+        identity: identity(secret),
+        priorIndex: secret.lastInjectionMsgIndex
+    }));
+    if (!targets.length) return;
+
     setTimeout(async () => {
         try {
-            if (getChatId() !== chatId) return;
-            const { getNotebook, saveNotebook } = await import('../data/notebook.js');
-            const notebook = getNotebook(chatId);
-            if (!Array.isArray(notebook?.secrets)) return;
-            const ids = new Set(secrets.map(secret => secret?.id).filter(Boolean));
-            let changed = false;
-            for (const secret of secrets) {
-                if (!secret?.id) continue;
-                const stored = notebook.secrets.find(item => item.id === secret.id);
-                if (stored && stored.lastInjectionMsgIndex !== currentMsgIndex) {
+            if (!valid()) return;
+            const { mutateChatData } = await import('../data/storage.js');
+            if (!valid()) return;
+            await mutateChatData(chatId, 'notebook', notebook => {
+                if (!Array.isArray(notebook?.secrets)) return;
+                let changed = false;
+                for (const target of targets) {
+                    const matches = notebook.secrets.filter(item => item?.id === target.id);
+                    if (matches.length !== 1) continue;
+                    const stored = matches[0];
+                    if (identity(stored) !== target.identity
+                        || stored.lastInjectionMsgIndex === currentMsgIndex) continue;
+                    // Do not regress a newer queued stamp; an unchanged older
+                    // baseline can still be restamped after message deletion.
+                    if (stored.lastInjectionMsgIndex !== target.priorIndex
+                        && stored.lastInjectionMsgIndex > currentMsgIndex) continue;
                     stored.lastInjectionMsgIndex = currentMsgIndex;
                     changed = true;
                 }
-            }
-            if (changed && getChatId() === chatId) await saveNotebook(chatId, notebook);
+                return changed ? notebook : undefined;
+            }, valid);
         } catch (e) {
             dlog('[NWST SecretsInjection] Failed to stamp injection index:', e);
         }

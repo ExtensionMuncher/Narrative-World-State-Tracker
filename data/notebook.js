@@ -91,8 +91,8 @@ export function getNotebook(chatId) {
  * @param {string} chatId
  * @param {object} notebook - Complete notebook object
  */
-export async function saveNotebook(chatId, notebook) {
-    await setChatData(chatId, 'notebook', notebook);
+export async function saveNotebook(chatId, notebook, validate = null) {
+    await setChatData(chatId, 'notebook', notebook, validate);
 }
 
 // ── Core section ──────────────────────────────────────────────────────────
@@ -124,14 +124,14 @@ export function getCoreField(chatId, fieldName) {
  * @param {string} fieldName - The Core field name
  * @param {string} bulletText - The text to add
  */
-export async function addCoreBullet(chatId, fieldName, bulletText) {
+export async function addCoreBullet(chatId, fieldName, bulletText, validate = null) {
     const nb = getNotebook(chatId);
     if (!nb.core[fieldName]) {
         console.error(`[NWST Notebook] Unknown core field: ${fieldName}`);
         return;
     }
     nb.core[fieldName].push(bulletText);
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
 }
 
 /**
@@ -201,11 +201,11 @@ export async function upsertCoreBullet(chatId, fieldName, bulletText) {
     return { removed, added: [bulletText] };
 }
 
-export async function replaceCoreField(chatId, fieldName, bullets) {
+export async function replaceCoreField(chatId, fieldName, bullets, validate = null) {
     const nb = getNotebook(chatId);
     if (!nb.core[fieldName]) return;
     nb.core[fieldName] = bullets;
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
 }
 
 // ── Mystery section ───────────────────────────────────────────────────────
@@ -237,14 +237,14 @@ export function getMysteryField(chatId, fieldName) {
  * @param {string} fieldName
  * @param {string} bulletText
  */
-export async function addMysteryBullet(chatId, fieldName, bulletText) {
+export async function addMysteryBullet(chatId, fieldName, bulletText, validate = null) {
     const nb = getNotebook(chatId);
     if (!nb.mystery[fieldName]) {
         console.error(`[NWST Notebook] Unknown mystery field: ${fieldName}`);
         return;
     }
     nb.mystery[fieldName].push(bulletText);
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
 }
 
 /**
@@ -318,13 +318,13 @@ export async function deleteMysteryBullet(chatId, fieldName, index) {
  * @param {string} fieldName
  * @param {string[]} bullets
  */
-export async function replaceMysteryFieldDiff(chatId, fieldName, bullets) {
+export async function replaceMysteryFieldDiff(chatId, fieldName, bullets, validate = null) {
     const nb = getNotebook(chatId);
     if (!Array.isArray(nb.mystery[fieldName])) return { removed: [], added: [] };
     const removed = nb.mystery[fieldName].filter(b => !bullets.includes(b));
     const added = bullets.filter(b => !nb.mystery[fieldName].includes(b));
     nb.mystery[fieldName] = bullets.slice();
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
     return { removed, added };
 }
 
@@ -409,7 +409,7 @@ async function notifyHiddenIntentionsKnowledgeChange(chatId, actors, reason = 'S
     const names = Array.from(new Set((Array.isArray(actors) ? actors : []).map(x => String(x || '').trim()).filter(Boolean)));
     if (!names.length) return;
     try {
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
         await markHiddenIntentionsDirty(chatId, names, reason, { worldDirty: false });
     } catch (e) {
         console.warn('[NWST Notebook] Could not mark Hidden Intentions dirty after knowledge change:', e);
@@ -458,7 +458,7 @@ export function getInjectableSecrets(chatId) {
  * @param {'revealed'|'dormant'} reason
  * @param {number} msgIndex
  */
-export async function flagSecretForArchive(chatId, secretId, reason, msgIndex) {
+export async function flagSecretForArchive(chatId, secretId, reason, msgIndex, validate = null) {
     const secret = getSecretById(chatId, secretId);
     if (!secret) return;
     if (getSecretStatus(secret) !== 'active') return; // only flag active secrets
@@ -466,7 +466,7 @@ export async function flagSecretForArchive(chatId, secretId, reason, msgIndex) {
         status: 'pending_archive',
         archiveReason: reason || '',
         flaggedAtMsgIndex: msgIndex ?? -1
-    });
+    }, validate);
 }
 
 /**
@@ -501,7 +501,7 @@ export function getSecretById(chatId, secretId) {
  * @param {object} secretData - Secret fields (id auto-generated if not provided)
  * @returns {object} The newly created secret
  */
-export async function addSecret(chatId, secretData) {
+export async function addSecret(chatId, secretData, validate = null) {
     const nb = getNotebook(chatId);
     if (!Array.isArray(nb.secrets)) nb.secrets = [];
     const newSecret = {
@@ -540,7 +540,7 @@ export async function addSecret(chatId, secretData) {
         relevanceKeywords: secretData.relevanceKeywords || extractRelevanceKeywords(secretData)
     };
     nb.secrets.push(newSecret);
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
     await notifyHiddenIntentionsKnowledgeChange(chatId, newSecret.whoKnows, 'A secret entered actor-accessible knowledge.');
     return newSecret;
 }
@@ -552,7 +552,7 @@ export async function addSecret(chatId, secretData) {
  * @param {object} updates - Partial secret fields
  * @returns {object|null} The updated secret
  */
-export async function updateSecret(chatId, secretId, updates) {
+export async function updateSecret(chatId, secretId, updates, validate = null) {
     const nb = getNotebook(chatId);
     if (!Array.isArray(nb.secrets)) return null;
     const index = nb.secrets.findIndex(s => s.id === secretId);
@@ -562,7 +562,7 @@ export async function updateSecret(chatId, secretId, updates) {
     const normalized = normalizeSecretKnowledgeLists(nb.secrets[index]);
     nb.secrets[index].whoKnows = normalized.whoKnows;
     nb.secrets[index].whoDoesNotKnow = normalized.whoDoesNotKnow;
-    await saveNotebook(chatId, nb);
+    await saveNotebook(chatId, nb, validate);
     if (JSON.stringify(beforeKnows) !== JSON.stringify(normalized.whoKnows)) {
         await notifyHiddenIntentionsKnowledgeChange(chatId, [...beforeKnows, ...normalized.whoKnows], "An actor's secret knowledge changed.");
     }
@@ -806,7 +806,7 @@ export function buildFallbackSecretTriggerAnchors(secretData) {
 export async function clearNotebook(chatId) {
     await deleteChatData(chatId, 'notebook');
     try {
-        const { resetHiddenIntentionsState } = await import('./hiddenIntentions.js');
+        const { resetHiddenIntentionsState } = await import('./hiddenIntentions.js?v=1.3.92');
         await resetHiddenIntentionsState(chatId);
     } catch (e) {
         console.warn('[NWST Notebook] Could not reset Hidden Intentions runtime state:', e);

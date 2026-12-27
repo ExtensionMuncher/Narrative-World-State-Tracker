@@ -1,3 +1,4 @@
+import { captureRumorReader, recordText } from './rumorReader.js';
 /* eslint-disable */
 // =============================================================================
 // NWST Day-Advance Event Review — llm/eventValidity.js
@@ -36,7 +37,7 @@
 //     no API call happens.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import { getAllEvents, getActiveEvents, updateEvent, getStructuralTierForScheduledDate } from '../data/events.js';
 import { getNotebook } from '../data/notebook.js';
 import { getCurrentDay } from '../data/worldState.js';
@@ -244,19 +245,21 @@ export async function runEventValidityReview(chatId) {
             return 0;
         }
 
+        const reader = captureRumorReader(chatId);
         const notebook = getNotebook(chatId);
         const recent = getRecentVisibleMessages(10);
         const day = getCurrentDay(chatId);
         const dayLabel = day?.dateDisplay || `Day ${day?.dayCount ?? '?'}`;
 
+        const userPrompt = buildReviewPrompt(active, undated, undeterminedCandidates, concluded, notebook, recent, dayLabel, (Number.isInteger(day?.elapsedStoryDays) ? day.elapsedStoryDays : 0));
         const messages = [
             { role: 'system', content: REVIEW_SYSTEM_PROMPT },
-            { role: 'user', content: buildReviewPrompt(active, undated, undeterminedCandidates, concluded, notebook, recent, dayLabel, (Number.isInteger(day?.elapsedStoryDays) ? day.elapsedStoryDays : 0)) }
+            { role: 'user', content: userPrompt + reader.prompt(userPrompt) }
         ];
 
         dlog(`[NWST EventReview] Reviewing ${active.length} active, ${undated.length} undated, ${concluded.length} concluded event(s)...`);
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId) {
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM, validateBeforeSend: reader.validate });
+        if (!reader.validate()) {
             dlog('[NWST EventReview] Discarded stale review result because the active chat changed.');
             return 0;
         }
@@ -268,6 +271,17 @@ export async function runEventValidityReview(chatId) {
             return list.find(e => (e.title || '').toLowerCase().trim() === t) || null;
         };
 
+        // Compare the whole target at commit, including its earlier flag/status.
+        const ownUpdates = new Map();
+        const apply = async (ev, evidence, patch) => {
+            if (!reader.validate() || !reader.allow(recordText(evidence), 'destructive', recordText(ev))) return false;
+            const expected = ownUpdates.get(ev.id) || ev;
+            const unchanged = () => reader.validate() && JSON.stringify(getAllEvents(chatId).find(item => item.id === ev.id)) === JSON.stringify(expected);
+            if (!unchanged()) return false;
+            const updated = await updateEvent(chatId, ev.id, patch, unchanged);
+            if (updated) ownUpdates.set(ev.id, updated);
+            return !!updated;
+        };
         // ── Job 1: validity flags (queued for Keep / Mark resolved / Mark missed) ──────────
         let flagged = 0;
         for (const f of parsed.findings) {
@@ -278,13 +292,13 @@ export async function runEventValidityReview(chatId) {
                 continue;
             }
             if (ev.validityFlag) continue; // already awaiting the player's decision
-            await updateEvent(chatId, ev.id, {
+            if (!await apply(ev, f, {
                 validityFlag: {
                     reason: String(f.reason).slice(0, 300),
                     flaggedOn: dayLabel,
                     ts: Date.now()
                 }
-            });
+            })) continue;
             flagged++;
         }
 
@@ -295,7 +309,7 @@ export async function runEventValidityReview(chatId) {
             if (!VALID_SUGGESTED_TIERS.includes(t.tier)) continue;
             const ev = byTitle(undated, t.eventTitle);
             if (!ev || ev.tier === t.tier) continue;
-            await updateEvent(chatId, ev.id, { tier: t.tier });
+            if (!await apply(ev, t, { tier: t.tier })) continue;
             dlog(`[NWST EventReview] Undated event "${ev.title}" placed in tier: ${t.tier}`);
             retiered++;
         }
@@ -317,7 +331,7 @@ export async function runEventValidityReview(chatId) {
                 const structural = getStructuralTierForScheduledDate(chatId, scheduledDate);
                 if (structural.tier && structural.tier !== 'missed') proposedTier = structural.tier;
             }
-            await updateEvent(chatId, ev.id, {
+            if (!await apply(ev, t, {
                 timingFlag: {
                     tier: proposedTier,
                     scheduledDate,
@@ -325,7 +339,7 @@ export async function runEventValidityReview(chatId) {
                     flaggedOn: dayLabel,
                     ts: Date.now()
                 }
-            });
+            })) continue;
             timingQueued++;
         }
 
@@ -338,16 +352,17 @@ export async function runEventValidityReview(chatId) {
                 dlog(`[NWST EventReview] Promotion candidate references unknown event "${c.eventTitle}" — skipped.`);
                 continue;
             }
-            await updateEvent(chatId, ev.id, {
+            if (!await apply(ev, c, {
                 promotionFlag: {
                     reason: String(c.reason).slice(0, 300),
                     flaggedOn: dayLabel,
                     ts: Date.now()
                 }
-            });
+            })) continue;
             queued++;
         }
 
+        reader.report();
         const total = flagged + retiered + queued + timingQueued;
         if (flagged > 0 || queued > 0 || timingQueued > 0) {
             const parts = [];

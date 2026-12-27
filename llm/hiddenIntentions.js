@@ -8,7 +8,9 @@
 // hiddenIntentionsInjection.js when no active Event already represents the same plan.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { captureHIRumors, HI_RUMOR_BUDGET } from '../data/rumorHIConsumer.js';
+import { captureRumorReader, recordText } from './rumorReader.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import { getHiddenIntentionsConfig } from '../settings.js';
 import { resolveProfile, generateWithProfileDetailed } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
@@ -16,10 +18,10 @@ import {
     getHiddenIntentions, saveHiddenIntentions,
     getHiddenIntentionsState, saveHiddenIntentionsState,
     getHiddenIntentionsRepairBackup,
-    getHiddenIntentionsBackfillCheckpoint, saveHiddenIntentionsBackfillCheckpoint,
+    getHiddenIntentionsBackfillCheckpoint, commitHiddenIntentionsBackfill,
     normalizeHiddenIntention, repairHiddenIntentions,
     INTENTION_TYPES, INTENTION_DOMAINS, INTENTION_STATUSES, INTENTION_PROGRESS
-} from '../data/hiddenIntentions.js';
+} from '../data/hiddenIntentions.js?v=1.3.92';
 import { getWorldState, getSettingContext } from '../data/worldState.js';
 import { getTrackedEvents } from '../data/events.js';
 import { getNotebook } from '../data/notebook.js';
@@ -952,11 +954,28 @@ function parseBackfillPlanSignature(signature) {
     };
 }
 
+// Revision token for a historical prefix, independent of narrator/card labels.
+// This is an edit detector, not a cryptographic authentication mechanism.
+function backfillHistoryRevision(messages, count = messages.length) {
+    const text = JSON.stringify(messages.slice(0, count).map(m => [m._nwstIndex, m.is_user === true, m.mes]));
+    let a = 2166136261, b = 0x9e3779b9;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619);
+        b = Math.imul(b ^ c, 2246822519);
+    }
+    return [text.length, a >>> 0, b >>> 0].map(n => n.toString(16)).join(':');
+}
+
 function checkpointCompatibility(state, visibleMessages, messageChunks, currentSignature) {
     if (!state || typeof state !== 'object') return { compatible: false, exact: false, appendCompatible: false, successful: [] };
     const successful = Array.isArray(state.backfillSuccessfulSegments)
         ? Array.from(new Set(state.backfillSuccessfulSegments.filter(Number.isInteger))).filter(index => index >= 0)
         : [];
+    const prefixCount = Number(state.backfillSourceMessageCount || 0);
+    if (state.backfillSourceRevision && (prefixCount > visibleMessages.length || state.backfillSourceRevision !== backfillHistoryRevision(visibleMessages, prefixCount))) {
+        return { compatible: false, exact: false, appendCompatible: false, successful: [] };
+    }
     const exact = state.backfillPlanSignature === currentSignature
         && Number(state.backfillSourceMessageCount || 0) === visibleMessages.length
         && Number(state.backfillPlanVersion || 0) === BACKFILL_PLAN_VERSION;
@@ -1032,10 +1051,10 @@ function chooseBestBackfillCheckpoint(chatId, liveState, visibleMessages, messag
     return best;
 }
 
-function collectBackfillActorsFromWindow(chatId, messages, registry) {
+function collectBackfillActorsFromWindow(chatId, messages, registry, ledger = getHiddenIntentions(chatId)) {
     const scores = new Map();
     const direct = new Set();
-    const existingOwners = new Set(getHiddenIntentions(chatId).filter(trackableRecord).map(item => {
+    const existingOwners = new Set(ledger.filter(trackableRecord).map(item => {
         return registry.resolve(item.actor) || registry.resolve(item.actorId) || item.actorId;
     }).filter(Boolean));
     const add = (name, score, directSpeaker = false) => {
@@ -1182,6 +1201,7 @@ function buildActorPacket(chatId, actor, registry, cfg, trigger = 'cadence', opt
     const world = getWorldState(chatId);
     const intentions = getHiddenIntentions(chatId).filter(item => recordMatchesActor(registry, item, actor));
     const communities = getAllCommunities(chatId).filter(com => actorInCommunity(actor.actorId, com, registry) || intentions.some(item => item.relatedCommunityIds?.includes(com.id))).slice(0, 4);
+    const memberships = communities.filter(com => actorInCommunity(actor.actorId, com, registry)).map(com => ({id:com.id,name:com.name}));
     const eventsAll = getTrackedEvents(chatId);
     const actorEvents = eventsAll.filter(event => (event.participants || []).some(name => (registry.resolve(name) || toCanonicalId(name)) === actor.actorId));
     const worldEvents = eventsAll.filter(event => !event.isNPC && (event.tier === 'immediate' || event.tier === 'week')).slice(0, 5);
@@ -1265,6 +1285,13 @@ function buildActorPacket(chatId, actor, registry, cfg, trigger = 'cadence', opt
         && !actorRelevant(notebook.mystery?.characterWhereabouts).length) text += `(none actor-linked)\n`;
     text += '\n';
 
+    // Existing narrative/actual membership/actor-linked events establish
+    // possible setting presence, not confirmed hearing. No raw prose or
+    // private registry enters the rumor adapter. Location is not inferred.
+    const rumor = options.selectRumor?.({name:actor.actor, memberships,
+        present:memberships.length>0||messages.length>0||actorEvents.length>0,locations:[]});
+    if(rumor?.text)text += rumor.text+'\n';
+
     return {
         text,
         intentionIds: intentions.map(x => x.id),
@@ -1308,8 +1335,17 @@ function buildPrompt(chatId, actors, cfg, trigger, mode = 'reconcile', options =
     prompt += `\n`;
     const packets = new Map();
     const registry = buildAliasRegistry(chatId);
+    let rumorBudget = HI_RUMOR_BUDGET;
+    const selectRumor = options.rumorContext ? actor => {
+        const result=options.rumorContext.select(actor,Math.max(0,rumorBudget-1));
+        if(result.text){
+            rumorBudget-=new TextEncoder().encode(result.text).length+1;
+            options.onRumorUsed?.();
+        }
+        return result;
+    } : undefined;
     for (const actor of actors) {
-        const packet = buildActorPacket(chatId, actor, registry, cfg, trigger, options);
+        const packet = buildActorPacket(chatId, actor, registry, cfg, trigger, {...options,selectRumor});
         if (mode === 'backfill') packet.implicitGrounding = 'historical_segment';
         else if (mode === 'reconcile' || mode === 'maintain') packet.implicitGrounding = 'recent_scan';
         packets.set(actor.actorId, packet);
@@ -1327,8 +1363,8 @@ function buildPrompt(chatId, actors, cfg, trigger, mode = 'reconcile', options =
     return { prompt, packets };
 }
 
-function buildCompactBackfillActorState(chatId, actor, registry, cfg, messageIndices = [], { includeStructuredIds = false, priorCandidateMessages = [] } = {}) {
-    const intentions = getHiddenIntentions(chatId).filter(item => recordMatchesActor(registry, item, actor));
+function buildCompactBackfillActorState(chatId, actor, registry, cfg, messageIndices = [], { includeStructuredIds = false, priorCandidateMessages = [], ledger = getHiddenIntentions(chatId) } = {}) {
+    const intentions = ledger.filter(item => recordMatchesActor(registry, item, actor));
     const unresolved = intentions.filter(activeRecord);
     const parked = intentions.filter(item => item.status === 'parked');
     const entity = typeof registry.allEntities === 'function'
@@ -1398,7 +1434,7 @@ function buildCompactBackfillActorState(chatId, actor, registry, cfg, messageInd
     };
 }
 
-function buildBackfillSegmentPrompt(chatId, actors, chunk, cfg, meta) {
+function buildBackfillSegmentPrompt(chatId, actors, chunk, cfg, meta, ledger = getHiddenIntentions(chatId)) {
     const registry = buildAliasRegistry(chatId);
     const messageIndices = (chunk || []).map(msg => msg._nwstIndex).filter(Number.isInteger);
     const packets = new Map();
@@ -1422,7 +1458,7 @@ function buildBackfillSegmentPrompt(chatId, actors, chunk, cfg, meta) {
         const priorCandidateMessages = (cfg.autoAddConfidence || 'medium') === 'low'
             ? priorBackfillCandidateMessages(actor, registry, segmentStart, 4)
             : [];
-        const built = buildCompactBackfillActorState(chatId, actor, registry, cfg, messageIndices, { priorCandidateMessages });
+        const built = buildCompactBackfillActorState(chatId, actor, registry, cfg, messageIndices, { priorCandidateMessages, ledger });
         built.packet.implicitGrounding = 'historical_segment';
         packets.set(actor.actorId, built.packet);
         prompt += built.text + `\n`;
@@ -1794,7 +1830,8 @@ async function requestHiddenIntentionsJson({
     onAttempt = null,
     onRecovery = null,
     shouldStop = null,
-    abortCheck = null
+    abortCheck = null,
+    reader = null
 }) {
     const attempts = [];
     const stopIfRequested = () => {
@@ -1810,10 +1847,12 @@ async function requestHiddenIntentionsJson({
     };
     const runAttempt = async ({ label, system, forceNoThink = false, tokenBudget = maxTokens }) => {
         stopIfRequested();
+        reader?.assert();
         const detailed = await generateWithProfileDetailed(profile, [
             { role: 'system', content: system },
-            { role: 'user', content: userPrompt }
-        ], { maxTokens: tokenBudget, forceNoThink });
+            { role: 'user', content: userPrompt + (reader ? reader.prompt(userPrompt) : '') }
+        ], { maxTokens: tokenBudget, forceNoThink, ...(reader ? { validateBeforeSend: () => reader.validate() && !(abortCheck && abortCheck()) && !(shouldStop && shouldStop()) } : {}) });
+        reader?.assert();
         if (typeof onAttempt === 'function') onAttempt(detailed, label);
         const parseResult = detailed.empty ? null : await parseResponseWithRecovery(detailed.content);
         attempts.push({ label, detailed, parseResult });
@@ -2124,10 +2163,10 @@ function mergeCanonicalDuplicateRecords(a, b, actorId, actorDisplay) {
     });
 }
 
-async function canonicalizeStoredIntentions(chatId) {
+async function canonicalizeStoredIntentions(chatId, draft = null, reader = null) {
     const registry = buildAliasRegistry(chatId);
-    const source = getHiddenIntentions(chatId);
-    const runtime = getHiddenIntentionsState(chatId);
+    const source = draft ? draft.list : getHiddenIntentions(chatId);
+    const runtime = draft ? draft.state : getHiddenIntentionsState(chatId);
     const redirects = { ...(runtime.recordIdRedirects || {}) };
     const remapped = [];
     let changed = false;
@@ -2150,7 +2189,9 @@ async function canonicalizeStoredIntentions(chatId) {
         }
     };
 
+    const protectedRecord = item => reader?.active && !reader.allow(recordText(item), "destructive");
     for (const record of source) {
+        if (protectedRecord(record)) { remapped.push(record); continue; }
         const canonical = registry.resolve(record.actor) || registry.resolve(record.actorId) || toCanonicalId(record.actor || record.actorId);
         const display = registry.getDisplay(canonical) || record.actor || canonical;
         if (!canonical || registry.isGroup(canonical) || isPlaceholderActorName(display) || isPcActor(chatId, canonical, display, registry)) {
@@ -2158,14 +2199,16 @@ async function canonicalizeStoredIntentions(chatId) {
             continue;
         }
         const normalized = normalizeHiddenIntention({ ...record, actorId: canonical, actor: display });
+        if (reader && !reader.allow(recordText(normalized), "destructive", recordText(record))) { remapped.push(record); continue; }
         if (normalized.actorId !== record.actorId || normalized.actor !== record.actor) changed = true;
-        const duplicateIndex = remapped.findIndex(existing => existing.actorId === canonical && (
+        const duplicateIndex = remapped.findIndex(existing => !protectedRecord(existing) && existing.actorId === canonical && (
             nearDuplicate(existing.objective, normalized.objective)
             || (existing.nextAction && normalized.nextAction && nearDuplicate(existing.nextAction, normalized.nextAction))
         ));
         if (duplicateIndex >= 0) {
             const existing = remapped[duplicateIndex];
             const merged = mergeCanonicalDuplicateRecords(existing, normalized, canonical, display);
+            if (reader && !reader.allow(recordText(merged), "destructive", recordText([existing, normalized]))) { remapped.push(normalized); continue; }
             rememberRedirect(existing.id, merged.id);
             rememberRedirect(normalized.id, merged.id);
             remapped[duplicateIndex] = merged;
@@ -2191,12 +2234,15 @@ async function canonicalizeStoredIntentions(chatId) {
     }
     if (JSON.stringify(compactRedirects) !== JSON.stringify(runtime.recordIdRedirects || {})) redirectsChanged = true;
 
+    if (draft) { draft.list = remapped; draft.state.recordIdRedirects = compactRedirects; }
+    else {
     if (changed) await saveHiddenIntentions(chatId, remapped);
     if (redirectsChanged) {
         await saveHiddenIntentionsState(chatId, {
             ...getHiddenIntentionsState(chatId),
             recordIdRedirects: compactRedirects
         });
+    }
     }
     return {
         changed,
@@ -2291,12 +2337,13 @@ function parkWorkingRecord(record, { reason = '', atMessage = null, atDay = null
 
 function rebalanceActorWorkingSet({
     list, actor, candidates = [], packet = null, cfg, messageCount, elapsedDay,
-    diagnostics, changed, reject
+    diagnostics, changed, reject, rumorProtectedIds = new Set()
 }) {
     const actorId = actor.actorId;
     const actorRows = list.filter(item => item.actorId === actorId);
-    const protectedRows = actorRows.filter(item => activeRecord(item) && isRotationProtected(item));
-    const replaceableRows = actorRows.filter(item => activeRecord(item) && !isRotationProtected(item));
+    const protectedRow = item => isRotationProtected(item) || rumorProtectedIds.has(item.id);
+    const protectedRows = actorRows.filter(item => activeRecord(item) && protectedRow(item));
+    const replaceableRows = actorRows.filter(item => activeRecord(item) && !protectedRow(item));
     const cap = Math.max(1, Number(cfg.maxActivePerActor || 5));
     const contingencyCap = Math.max(0, Number(cfg.maxContingenciesPerActor || 1));
     const referenceMessage = Math.max(
@@ -2337,7 +2384,7 @@ function rebalanceActorWorkingSet({
     const highestSelectedCandidate = selectedCandidates[0]?.record || null;
     let parkedCount = 0;
     list = list.map(item => {
-        if (item.actorId !== actorId || !activeRecord(item) || isRotationProtected(item) || selectedIds.has(item.id)) return item;
+        if (item.actorId !== actorId || !activeRecord(item) || protectedRow(item) || selectedIds.has(item.id)) return item;
         const displacedBy = highestSelectedCandidate?.id || '';
         const reason = highestSelectedCandidate
             ? `Parked to keep the ${cap}-record working set current; displaced by the more relevant ${highestSelectedCandidate.type.replaceAll('_', ' ')} “${highestSelectedCandidate.objective}”.`
@@ -2377,8 +2424,9 @@ function rebalanceActorWorkingSet({
     return { list, parkedCount, selectedCandidateIds: selectedCandidates.map(row => row.record.id) };
 }
 
-async function enforceStoredWorkingSetCaps(chatId, cfg) {
-    let list = getHiddenIntentions(chatId);
+async function enforceStoredWorkingSetCaps(chatId, cfg, draft = null, reader = null) {
+    let list = draft ? draft.list : getHiddenIntentions(chatId);
+    const rumorProtectedIds = new Set(reader?.active ? list.filter(item => !reader.allow(recordText(item), "destructive")).map(item => item.id) : []);
     const registry = buildAliasRegistry(chatId);
     const actors = new Map();
     for (const record of list) {
@@ -2405,11 +2453,12 @@ async function enforceStoredWorkingSetCaps(chatId, cfg) {
             elapsedDay: currentElapsedDay(chatId),
             diagnostics,
             changed,
-            reject
+            reject, rumorProtectedIds
         });
         list = balanced.list;
     }
-    if (changed.length) await saveHiddenIntentions(chatId, list);
+    if (draft) draft.list = list;
+    else if (changed.length) await saveHiddenIntentions(chatId, list);
     return { list, parked: diagnostics.parked, rotations: diagnostics.rotations, changed };
 }
 
@@ -2832,7 +2881,7 @@ function recordMatchesActor(registry, record, actor) {
     );
 }
 
-function resolvePacketRecordId(rawId, packet, list, actor, registry, chatId = '') {
+function resolvePacketRecordId(rawId, packet, list, actor, registry, chatId = '', redirectsOverride = null) {
     const text = String(rawId || '').trim();
     if (!text) return '';
     const key = text.toLowerCase().replace(/^id\s*[:#-]?\s*/i, '').trim();
@@ -2843,7 +2892,7 @@ function resolvePacketRecordId(rawId, packet, list, actor, registry, chatId = ''
     // segment. Providers occasionally repeat the retired UUID even though the
     // current actor packet shows the surviving record.
     if (chatId) {
-        const redirects = getHiddenIntentionsState(chatId)?.recordIdRedirects || {};
+        const redirects = redirectsOverride || getHiddenIntentionsState(chatId)?.recordIdRedirects || {};
         let redirected = String(redirects[key] || '').trim();
         const seen = new Set([key]);
         for (let depth = 0; redirected && depth < 12; depth += 1) {
@@ -3007,12 +3056,20 @@ function normalizedActorResultItems(actorResult = {}, packet = null) {
     return { updates: remainingUpdates, additions, foldedUpdates, orphanConversions };
 }
 
-function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcile') {
+function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcile', reader = null, draft = null) {
     const messageCount = currentMessageCount();
     const elapsedDay = currentElapsedDay(chatId);
     const registry = buildAliasRegistry(chatId);
     const requested = new Map(actors.map(actor => [actor.actorId, actor]));
-    let list = getHiddenIntentions(chatId);
+    let list = draft ? draft.list : getHiddenIntentions(chatId);
+    const rumorProtectedIds = new Set(reader?.active ? list.filter(item => !reader.allow(recordText(item), 'destructive')).map(item => item.id) : []);
+    const linkedGrounding = (raw, packet) => {
+        if (!reader?.active) return [];
+        const eventIds = coerceStringList(raw?.relatedEventIds).filter(id => packet.eventIds.includes(id));
+        const communityIds = coerceStringList(raw?.relatedCommunityIds).filter(id => packet.communityIds.includes(id));
+        return [...getTrackedEvents(chatId).filter(item => eventIds.includes(item.id)),
+            ...getAllCommunities(chatId).filter(item => communityIds.includes(item.id))];
+    };
     const changed = [];
     const diagnostics = {
         mode,
@@ -3061,7 +3118,7 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                 reject(actor, 'update', 'updates are not allowed during generation', raw);
                 continue;
             }
-            const resolvedId = resolvePacketRecordId(raw?.id, packet, list, actor, registry, chatId);
+            const resolvedId = resolvePacketRecordId(raw?.id, packet, list, actor, registry, chatId, draft?.state.recordIdRedirects);
             const index = list.findIndex(item => item.id === resolvedId && recordMatchesActor(registry, item, actor));
             const allowedIds = new Set([
                 ...(packet.intentionIds || []),
@@ -3077,6 +3134,10 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
             }
             raw.id = resolvedId;
             const current = list[index];
+            if (reader && (rumorProtectedIds.has(current.id) || !reader.allow(recordText([raw, linkedGrounding(raw, packet)]), 'destructive', recordText(current)))) {
+                suppress(actor, 'update', 'rumor-related change held');
+                continue;
+            }
             const updates = {};
             const operation = String(raw.operation || 'update');
             if (raw?.status === 'parked' && operation !== 'park') {
@@ -3121,6 +3182,10 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                 groundedByPacket = recoveredGrounding.groundedByPacket;
                 implicitGroundingSummary = recoveredGrounding.summary;
                 if (groundedByPacket) diagnostics.semanticRecoveries += 1;
+            }
+            if (reader && !reader.allow(recordText([proposedEvidence, proposedBasis, implicitGroundingSummary]))) {
+                suppress(actor, 'update', 'rumor-related grounding held');
+                continue;
             }
             const evidenceMessages = proposedEvidence.flatMap(item => [item?.start, item?.end]).filter(Number.isInteger);
             const evidenceMessage = evidenceMessages.length ? Math.max(...evidenceMessages) : null;
@@ -3263,6 +3328,7 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                 continue;
             }
             const raw = recoverAdditionSemantics(sourceRaw);
+            if (reader && !reader.allow(recordText([raw, linkedGrounding(raw, packet)]))) { suppress(actor, 'addition', 'rumor-related proposal held'); continue; }
             if (raw._semanticRecovery) diagnostics.semanticRecoveries += 1;
             const type = normalizeModelType(raw?.type);
             const objective = String(raw?.objective || '').trim();
@@ -3276,6 +3342,7 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
             if (!basis.length && evidence.length) {
                 basis = evidence.map(item => item.summary || `Narrative evidence M${item.start ?? '?'}–M${item.end ?? item.start ?? '?'}`);
             }
+            if (reader && !reader.allow(recordText([basis, evidence]))) { suppress(actor, 'addition', 'rumor-related grounding held'); continue; }
             const confidence = ['low','medium','high'].includes(raw?.confidence) ? raw.confidence : 'medium';
             if (!objective) { reject(actor, 'addition', 'missing objective', raw); continue; }
             if (type === 'commitment' && !nextAction
@@ -3316,6 +3383,7 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
                 break;
             }
             if (duplicateStored) {
+                if (rumorProtectedIds.has(duplicateStored.id)) { suppress(actor, 'addition', 'rumor-related merge held'); continue; }
                 const duplicateIndex = list.findIndex(item => item.id === duplicateStored.id);
                 if (duplicateIndex >= 0) {
                     const current = list[duplicateIndex];
@@ -3466,12 +3534,12 @@ function applyModelResult(chatId, actors, parsed, packets, cfg, mode = 'reconcil
             elapsedDay,
             diagnostics,
             changed,
-            reject
+            reject, rumorProtectedIds
         });
         list = rebalanced.list;
 
         if (mode === 'reconcile' || mode === 'maintain') {
-            list = list.map(item => item.actorId === actorId
+            list = list.map(item => item.actorId === actorId && !rumorProtectedIds.has(item.id)
                 ? normalizeHiddenIntention({ ...item, lastReviewedDay: elapsedDay, lastReviewedMessage: messageCount })
                 : item);
         }
@@ -3521,19 +3589,24 @@ function manualOperation(trigger) {
 
 async function runHiddenIntentionsOperation({
     mode = 'reconcile', trigger = 'manual_reconcile', expectedChatId = null, force = false, broad = false,
-    actorsOverride = null, actorLimit = null, preserveCadence = false, preserveDirty = false
+    actorsOverride = null, actorLimit = null, preserveCadence = false, preserveDirty = false, throwOnFailure = false
 } = {}) {
     const cfg = getHiddenIntentionsConfig();
     if (!cfg.enabled && !force) return false;
     const chatId = expectedChatId || getChatId();
-    if (!chatId || getChatId() !== chatId) return false;
+    if (!chatId || getChatId() !== chatId || activeBackfillChatId === chatId || activeHiddenIntentionsOperationChatIds.has(chatId)) {
+        if (throwOnFailure) throw new Error('Hidden Intentions generation unavailable: chat changed or another operation is running.');
+        return false;
+    }
+    // Acquire local ownership before the first asynchronous housekeeping write.
+    activeHiddenIntentionsOperationChatIds.add(chatId);
+    try {
     await purgeUserCharacterIntentions(chatId);
     await canonicalizeStoredIntentions(chatId);
     await enforceStoredWorkingSetCaps(chatId, cfg);
     let state = getHiddenIntentionsState(chatId);
     if (state.scanInProgress) {
-        const locallyActive = activeHiddenIntentionsOperationChatIds.has(chatId) || activeBackfillChatId === chatId;
-        const orphanedGenericLock = !state.backfillInProgress && !locallyActive;
+        const orphanedGenericLock = !state.backfillInProgress;
         if (orphanedGenericLock) {
             state = {
                 ...state,
@@ -3544,6 +3617,7 @@ async function runHiddenIntentionsOperation({
             dlog('[NWST HiddenIntentions] Recovered orphaned non-backfill scan lock before starting a new operation.');
         } else {
             if (manualOperation(trigger)) nwstToast('A Hidden Intentions operation is already running.', 'warning');
+            if (throwOnFailure) throw new Error('A Hidden Intentions operation is already running.');
             return false;
         }
     }
@@ -3580,16 +3654,26 @@ async function runHiddenIntentionsOperation({
     const profile = resolveProfile('hiddenIntentionsLLM');
     if (!profile) {
         if (manualOperation(trigger)) nwstToast('No Hidden Intentions LLM profile is configured.', 'warning');
+        if (throwOnFailure) throw new Error('No Hidden Intentions LLM profile is configured.');
         return false;
     }
 
-    await saveHiddenIntentionsState(chatId, { ...state, scanInProgress: true, lastError: '' });
-    activeHiddenIntentionsOperationChatIds.add(chatId);
+    const reader = captureRumorReader(chatId, { historical: trigger === 'batch_scan', genericPrompt: true });
+    const baselineIntentions = JSON.stringify(getHiddenIntentions(chatId));
+    let rumorContext=null, rumorUsed=false;
+    const validateOperation = (insideOwnedMutation=false) => reader.validate() && (!rumorUsed||rumorContext.validate(insideOwnedMutation)) && JSON.stringify(getHiddenIntentions(chatId)) === baselineIntentions;
+    const valid = () => validateOperation();
+    // Storage invokes this only after a full queue-head validation and only
+    // inside the same Notebook mutation: its own permission fence is not a
+    // concurrent retirement. All original source stamps still must match.
+    valid.ownedNotebookMutation=()=>validateOperation(true);
+    await saveHiddenIntentionsState(chatId, { ...state, scanInProgress: true, lastError: '' }, valid);
     try {
+        rumorContext=await captureHIRumors(chatId,{historical:trigger==='batch_scan'});
         let actorSplitCount = 0;
         const runActorBatch = async (batch) => {
-            if (getChatId() !== chatId) throw Object.assign(new Error('Active chat changed.'), { code: 'CHAT_CHANGED' });
-            const { prompt, packets } = buildPrompt(chatId, batch, cfg, trigger, mode);
+            if (!valid()) throw Object.assign(new Error('Hidden Intentions reader context changed.'), { code: 'CHAT_CHANGED' });
+            const { prompt, packets } = buildPrompt(chatId, batch, cfg, trigger, mode,{rumorContext,onRumorUsed:()=>{rumorUsed=true;}});
             dlog(`[NWST HiddenIntentions] Running ${mode} (${trigger}) for: ${batch.map(a => a.actor).join(', ')}`);
             try {
                 const result = await requestHiddenIntentionsJson({
@@ -3598,12 +3682,13 @@ async function runHiddenIntentionsOperation({
                     userPrompt: prompt,
                     compactMode: mode,
                     maxTokens: LLM_TOKEN_BUDGETS.HIDDEN_INTENTIONS_PRIMARY,
-                    compactMaxTokens: LLM_TOKEN_BUDGETS.MEDIUM
+                    compactMaxTokens: LLM_TOKEN_BUDGETS.MEDIUM,
+                    reader, abortCheck: () => valid() ? null : Object.assign(new Error('Hidden Intentions reader context changed.'), { code: 'CHAT_CHANGED' })
                 });
-                if (getChatId() !== chatId) throw Object.assign(new Error('Active chat changed.'), { code: 'CHAT_CHANGED' });
+                if (!valid()) throw Object.assign(new Error('Hidden Intentions reader context changed.'), { code: 'CHAT_CHANGED' });
                 return { ...result, packets };
             } catch (error) {
-                if (error?.code === 'CHAT_CHANGED') throw error;
+                if (!valid() || error?.code === 'CHAT_CHANGED') throw error;
                 if (batch.length > 1) {
                     actorSplitCount += 1;
                     const middle = Math.ceil(batch.length / 2);
@@ -3621,15 +3706,11 @@ async function runHiddenIntentionsOperation({
         };
 
         const batchResult = await runActorBatch(actors);
-        if (getChatId() !== chatId) {
-            const staleState = getHiddenIntentionsState(chatId);
-            staleState.scanInProgress = false;
-            staleState.lastError = `Active chat changed during Hidden Intentions ${mode}; stale result discarded.`;
-            await saveHiddenIntentionsState(chatId, staleState);
-            return false;
-        }
-        const applied = applyModelResult(chatId, actors, batchResult.parsed, batchResult.packets, cfg, mode);
-        await saveHiddenIntentions(chatId, applied.list);
+        if (!valid()) throw new Error('Hidden Intentions reader context changed.');
+        const applied = applyModelResult(chatId, actors, batchResult.parsed, batchResult.packets, cfg, mode, reader);
+        reader.report();
+        await saveHiddenIntentions(chatId, applied.list, valid);
+        reader.assert();
 
         const latestState = getHiddenIntentionsState(chatId);
         const scannedIds = new Set(actors.map(a => a.actorId));
@@ -3661,7 +3742,7 @@ async function runHiddenIntentionsOperation({
         latestState.lastWorkingSetRotations = (applied.diagnostics.rotations || []).slice(-20);
         latestState.lastError = '';
         latestState.scanInProgress = false;
-        await saveHiddenIntentionsState(chatId, latestState);
+        await saveHiddenIntentionsState(chatId, latestState, reader.validate);
 
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('notebook');
         const result = {
@@ -3693,13 +3774,23 @@ async function runHiddenIntentionsOperation({
         return result;
     } catch (e) {
         console.error(`[NWST HiddenIntentions] ${mode} failed:`, e);
+        // A changed timeline/profile/owner may have installed a replacement
+        // lock; let the existing orphan recovery handle any abandoned lock.
+        if (!reader.validate()) {
+            if (throwOnFailure) throw e;
+            return false;
+        }
         const latest = getHiddenIntentionsState(chatId);
         latest.scanInProgress = false;
         latest.lastError = e?.message || String(e);
         if (/invalid JSON/i.test(latest.lastError)) latest.lastJsonRecovery = 'failed';
-        await saveHiddenIntentionsState(chatId, latest);
+        await saveHiddenIntentionsState(chatId, latest, reader.validate);
         if (manualOperation(trigger)) nwstToast(`Hidden Intentions ${mode} failed: ${latest.lastError}`, 'error');
+        // Batch owns completion reporting. A rejected/uncertain save or
+        // failed generation is not the same result as zero eligible actors.
+        if (throwOnFailure) throw e;
         return false;
+    }
     } finally {
         activeHiddenIntentionsOperationChatIds.delete(chatId);
     }
@@ -3725,10 +3816,65 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     const chatId = expectedChatId || getChatId();
     if (!chatId || getChatId() !== chatId) return false;
 
+    if (activeBackfillChatId || activeHiddenIntentionsOperationChatIds.has(chatId)) return false;
+    const reader = captureRumorReader(chatId, { historical: true, genericPrompt: true });
+    const historySnapshot = JSON.stringify(getVisibleChatMessages().map(m => [m._nwstIndex, m.is_user, m.mes]));
+    const configSnapshot = JSON.stringify(cfg);
+    const profileSnapshot = JSON.stringify(resolveProfile('hiddenIntentionsLLM'));
+    const groundingFingerprint = () => {
+        const notebook = getNotebook(chatId);
+        delete notebook.hiddenIntentions;
+        return JSON.stringify([notebook, getSettingContext(chatId), getAllCommunities(chatId), getTrackedEvents(chatId), getUserCharacterIdentity(chatId)]);
+    };
+    const groundingBaseline = groundingFingerprint();
+    const ledgerFingerprint = () => JSON.stringify(getHiddenIntentions(chatId));
+    const stateFingerprint = () => {
+        const state = getHiddenIntentionsState(chatId);
+        delete state.backfillPauseRequested;
+        return JSON.stringify(state);
+    };
+    let ledgerBaseline = ledgerFingerprint(), stateBaseline = stateFingerprint();
+    let checkpointBaseline = JSON.stringify(getHiddenIntentionsBackfillCheckpoint(chatId));
+    const valid = () => reader.validate()
+        && JSON.stringify(getVisibleChatMessages().map(m => [m._nwstIndex, m.is_user, m.mes])) === historySnapshot
+        && JSON.stringify(getHiddenIntentionsConfig()) === configSnapshot
+        && JSON.stringify(resolveProfile('hiddenIntentionsLLM')) === profileSnapshot
+        && groundingFingerprint() === groundingBaseline
+        && ledgerFingerprint() === ledgerBaseline && stateFingerprint() === stateBaseline
+        && JSON.stringify(getHiddenIntentionsBackfillCheckpoint(chatId)) === checkpointBaseline;
+    const staleError = () => Object.assign(new Error('Hidden Intentions backfill context changed; resume from the last committed segment.'), { code: 'BACKFILL_STALE' });
+    const assertValid = () => { if (!valid()) throw staleError(); };
+    let draft = { list: getHiddenIntentions(chatId), state: getHiddenIntentionsState(chatId) };
+    const copy = value => JSON.parse(JSON.stringify(value));
+    const commit = async (state, source) => {
+        assertValid();
+        // Preserve a pause submitted during the in-flight request, except
+        // when the operation is deliberately ending.
+        if (state.backfillInProgress && getHiddenIntentionsState(chatId).backfillPauseRequested) state.backfillPauseRequested = true;
+        const checkpoint = await commitHiddenIntentionsBackfill(chatId, { intentions: draft.list, state, source }, valid);
+        // Use the committed payload, never adopt a concurrent edit as ours.
+        ledgerBaseline = JSON.stringify(checkpoint.intentions);
+        const committedState = copy(checkpoint.runtimeState);
+        delete committedState.backfillPauseRequested;
+        stateBaseline = JSON.stringify(committedState);
+        checkpointBaseline = JSON.stringify(checkpoint);
+        draft = { list: copy(checkpoint.intentions), state: copy(checkpoint.runtimeState) };
+        assertValid();
+    };
+    const cleanupDraft = async () => {
+        assertValid();
+        const registry = buildAliasRegistry(chatId);
+        draft.list = draft.list.filter(item => !isPcActor(chatId, item.actorId, item.actor, registry));
+        draft.state.dirtyActors = (draft.state.dirtyActors || []).filter(item => !isPcActor(chatId, item.actorId, item.actor, registry));
+        draft.state.lastScannedActorIds = (draft.state.lastScannedActorIds || []).filter(id => !isPcActor(chatId, id, registry.getDisplay(id), registry));
+        await canonicalizeStoredIntentions(chatId, draft, reader);
+        return enforceStoredWorkingSetCaps(chatId, cfg, draft, reader);
+    };
+    activeBackfillChatId = chatId;
+    try {
     let liveState = getHiddenIntentionsState(chatId);
-    const locallyActive = activeHiddenIntentionsOperationChatIds.has(chatId) || activeBackfillChatId === chatId;
-    const orphanedGenericLock = liveState.scanInProgress && !liveState.backfillInProgress && !locallyActive;
-    const orphanedBackfillFlag = !liveState.scanInProgress && liveState.backfillInProgress && activeBackfillChatId !== chatId;
+    const orphanedGenericLock = liveState.scanInProgress && !liveState.backfillInProgress;
+    const orphanedBackfillFlag = !liveState.scanInProgress && liveState.backfillInProgress;
 
     if (orphanedGenericLock || orphanedBackfillFlag) {
         liveState = {
@@ -3740,12 +3886,12 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                 ? 'Recovered an orphaned Hidden Intentions scan lock left by an interrupted or refreshed operation.'
                 : 'Recovered an orphaned Hidden Intentions backfill flag and preserved any saved checkpoint.'
         };
-        await saveHiddenIntentionsState(chatId, liveState);
+        draft.state = liveState;
         dlog(`[NWST HiddenIntentions] ${liveState.lastError}`);
         nwstToast('Recovered a stale Hidden Intentions operation lock. Starting the requested backfill now.', 'info');
     }
 
-    const staleBackfillLock = liveState.scanInProgress && liveState.backfillInProgress && activeBackfillChatId !== chatId;
+    const staleBackfillLock = liveState.scanInProgress && liveState.backfillInProgress;
     if (liveState.scanInProgress && !staleBackfillLock) {
         nwstToast('A Hidden Intentions operation is already running.', 'warning');
         return false;
@@ -3769,6 +3915,15 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
 
     const durableCheckpoint = getHiddenIntentionsBackfillCheckpoint(chatId);
     const repairBackup = getHiddenIntentionsRepairBackup(chatId);
+    // A newer revision-aware checkpoint cannot be bypassed by selecting
+    // a legacy repair backup whose ranges happen to match edited messages.
+    for (const state of [liveState, durableCheckpoint?.runtimeState]) {
+        if (state?.backfillSourceRevision && state.backfillSuccessfulSegments?.length
+            && !checkpointCompatibility(state, visibleMessages, messageChunks, signature).compatible) {
+            nwstToast('Previously backfilled narrative was edited or removed. Existing work was preserved; explicitly reset the backfill before rescanning.', 'warning');
+            return false;
+        }
+    }
     const selectedCheckpoint = chooseBestBackfillCheckpoint(chatId, liveState, visibleMessages, messageChunks, signature);
     if (selectedCheckpoint?.compatibility?.appendCompatible) {
         const reconstructed = rebuildChunksFromCheckpoint(visibleMessages, selectedCheckpoint.state);
@@ -3787,13 +3942,6 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     // provider call and preserve the state for inspection.
     if (!selectedCheckpoint && priorSuccessfulMax > 0) {
         const message = 'Hidden Intentions found prior backfill progress, but its message ranges no longer match this chat. The run was not restarted and no LLM call was made.';
-        await saveHiddenIntentionsState(chatId, {
-            ...liveState,
-            scanInProgress: false,
-            backfillInProgress: false,
-            backfillPauseRequested: false,
-            lastError: message
-        });
         nwstToast(message, 'error');
         return false;
     }
@@ -3808,7 +3956,10 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     // backups are used for runtime salvage only because their ledger may be the
     // intentionally pre-repair copy.
     if (selectedCheckpoint?.source === 'durable_checkpoint' && selectedIsAhead && Array.isArray(selectedCheckpoint.intentions)) {
-        await saveHiddenIntentions(chatId, selectedCheckpoint.intentions);
+        if (JSON.stringify(selectedCheckpoint.intentions.map(normalizeHiddenIntention)) !== ledgerBaseline) {
+            nwstToast('Saved Hidden Intentions checkpoint differs from your current ledger. Backfill stopped without overwriting either copy.', 'warning');
+            return false;
+        }
     }
 
     if (staleBackfillLock || initialState.scanInProgress || initialState.backfillInProgress) {
@@ -3819,12 +3970,11 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             backfillPauseRequested: false,
             lastError: 'Recovered an interrupted Hidden Intentions backfill lock and preserved the saved checkpoint.'
         };
-        await saveHiddenIntentionsState(chatId, initialState);
+        draft.state = initialState;
     }
 
-    await purgeUserCharacterIntentions(chatId);
-    await canonicalizeStoredIntentions(chatId);
-    const initialCapResult = await enforceStoredWorkingSetCaps(chatId, cfg);
+    draft.state = copy(initialState);
+    const initialCapResult = await cleanupDraft();
 
     const compatibility = selectedCheckpoint?.compatibility || checkpointCompatibility(initialState, visibleMessages, messageChunks, signature);
     const storedSuccessfulSegments = compatibility.compatible
@@ -3861,7 +4011,6 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
         .filter(index => !successfulSegments.has(index));
 
     const startedAt = Date.now();
-    activeBackfillChatId = chatId;
     const continuing = resumePlan;
     let created = continuing ? Number(initialState.backfillCreated || 0) : 0;
     let updated = continuing ? Number(initialState.backfillUpdated || 0) : 0;
@@ -3887,13 +4036,14 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     let recoveryAbort = false;
 
     const baselineCalls = segmentIndexes.length;
-    await saveHiddenIntentionsState(chatId, {
-        ...initialState,
+    await commit({
+        ...draft.state,
         scanInProgress: true,
         backfillInProgress: true,
         backfillPlanVersion: BACKFILL_PLAN_VERSION,
         backfillPlanSignature: signature,
         backfillSourceMessageCount: visibleMessages.length,
+        backfillSourceRevision: backfillHistoryRevision(visibleMessages),
         backfillNarrativeCharTarget: BACKFILL_NARRATIVE_CHAR_TARGET,
         backfillRequestCharLimit: BACKFILL_REQUEST_CHAR_LIMIT,
         backfillTotalChunks: totalHistoryChunks,
@@ -3931,13 +4081,7 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
         backfillFinishedAt: 0,
         backfillSummary: '',
         lastError: ''
-    });
-
-    await saveHiddenIntentionsBackfillCheckpoint(chatId, {
-        intentions: getHiddenIntentions(chatId),
-        runtimeState: getHiddenIntentionsState(chatId),
-        source: selectedCheckpoint?.source === 'repair_backup' ? 'repair_checkpoint_recovery' : (continuing ? 'resume_start' : 'run_start')
-    });
+    }, selectedCheckpoint?.source === 'repair_backup' ? 'repair_checkpoint_recovery' : (continuing ? 'resume_start' : 'run_start'));
 
     const appendedResume = Boolean(compatibility.appendCompatible && Number(compatibility.priorSourceCount || 0) < visibleMessages.length);
     const checkpointNote = selectedCheckpoint?.source === 'repair_backup'
@@ -3948,10 +4092,11 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     nwstToast(`Hidden Intentions backfill ${continuing ? 'resuming' : 'starting'}: ${successfulSegments.size}/${totalHistoryChunks} segments already complete; ${visibleMessages.length} visible messages.${appendedResume ? ' Newer appended messages were added without invalidating completed ranges.' : ''}${checkpointNote}`, 'info');
 
     const persistProgress = async () => {
-        const state = getHiddenIntentionsState(chatId);
+        assertValid();
+        const state = { ...draft.state, backfillPauseRequested: pauseRequested() };
         const successful = Array.from(successfulSegments).sort((a, b) => a - b);
         const next = Array.from({ length: totalHistoryChunks }, (_, index) => index).find(index => !successfulSegments.has(index)) ?? totalHistoryChunks;
-        await saveHiddenIntentionsState(chatId, {
+        await commit({
             ...state,
             scanInProgress: true,
             backfillInProgress: true,
@@ -3981,29 +4126,7 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             backfillProactiveNarrativeBatches: proactiveNarrativeBatchCount,
             backfillRecoveryIncidents: recoveryIncidents.slice(-20),
             lastWorkingSetRotations: rotations.slice(-20)
-        });
-        await saveHiddenIntentionsBackfillCheckpoint(chatId, {
-            intentions: getHiddenIntentions(chatId),
-            runtimeState: getHiddenIntentionsState(chatId),
-            source: 'transactional_progress'
-        });
-    };
-
-    const cancelForChatChange = async () => {
-        const state = getHiddenIntentionsState(chatId);
-        const next = Number(state.backfillNextChunk || 0);
-        const summary = `Paused after ${completedCalls} LLM call${completedCalls === 1 ? '' : 's'} because the active chat changed. Resume begins at history segment ${Math.min(totalHistoryChunks, next) + 1}.`;
-        await saveHiddenIntentionsState(chatId, {
-            ...state,
-            scanInProgress: false,
-            backfillInProgress: false,
-            backfillFinishedAt: Date.now(),
-            backfillSummary: summary,
-            lastError: summary
-        });
-        activeBackfillChatId = null;
-        nwstToast('Hidden Intentions backfill paused because the active chat changed. Completed segments were saved.', 'warning');
-        return false;
+        }, 'transactional_progress');
     };
 
     const pauseRequested = () => getHiddenIntentionsState(chatId).backfillPauseRequested === true;
@@ -4035,7 +4158,7 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     };
 
     const runBackfillActorBatch = async (actors, chunk, meta) => {
-        if (getChatId() !== chatId) throw Object.assign(new Error('Active chat changed.'), { code: 'CHAT_CHANGED' });
+        assertValid();
         if (pauseRequested()) throw pauseError();
         if (segmentCallBudgetExceeded()) throw segmentCallBudgetError();
         if (!actors.length) return { parsed: { actors: [] }, packets: new Map(), recovery: '' };
@@ -4056,8 +4179,8 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                 recovery: [...results.map(item => item.recovery).filter(Boolean), 'proactive-actor-batching'].join('; ')
             };
         }
-        const { prompt, packets } = buildBackfillSegmentPrompt(chatId, actors, chunk, cfg, meta);
-        const requestChars = backfillRequestChars(BACKFILL_SYSTEM_PROMPT, prompt);
+        const { prompt, packets } = buildBackfillSegmentPrompt(chatId, actors, chunk, cfg, meta, draft.list.filter(item => reader.allow(recordText(item), "destructive")));
+        const requestChars = backfillRequestChars(BACKFILL_SYSTEM_PROMPT, prompt + reader.prompt(prompt));
         const first = chunk[0]?._nwstIndex;
         const last = chunk[chunk.length - 1]?._nwstIndex;
 
@@ -4088,10 +4211,11 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                 systemPrompt: BACKFILL_SYSTEM_PROMPT,
                 userPrompt: prompt,
                 compactMode: 'backfill',
+                reader,
                 maxTokens: LLM_TOKEN_BUDGETS.HIDDEN_INTENTIONS_PRIMARY,
                 compactMaxTokens: LLM_TOKEN_BUDGETS.MEDIUM,
                 onAttempt: noteBackfillAttempt,
-                abortCheck: () => pauseRequested()
+                abortCheck: () => !valid() ? staleError() : pauseRequested()
                     ? pauseError()
                     : (segmentCallBudgetExceeded() ? segmentCallBudgetError() : null),
                 onRecovery: incident => noteRecoveryIncident(incident, {
@@ -4100,11 +4224,12 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                     actors: actors.map(actor => actor.actor)
                 })
             });
-            if (getChatId() !== chatId) throw Object.assign(new Error('Active chat changed.'), { code: 'CHAT_CHANGED' });
+            assertValid();
             if (String(result.recovery || '').includes('local-no-cost')) recoveryCount += 1;
             return { ...result, packets };
         } catch (error) {
-            if (['CHAT_CHANGED', 'PAUSE_REQUESTED', 'SEGMENT_CALL_LIMIT'].includes(error?.code)) throw error;
+            if (!valid()) throw staleError();
+            if (['BACKFILL_STALE', 'CHAT_CHANGED', 'PAUSE_REQUESTED', 'SEGMENT_CALL_LIMIT'].includes(error?.code)) throw error;
             error.requestChars = Number(error.requestChars || requestChars);
             if (actors.length > 1) {
                 actorSplitCount += 1;
@@ -4124,7 +4249,7 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
     };
 
     const applyPart = async (chunk, parentSegmentIndex, depth = 0) => {
-        if (getChatId() !== chatId) throw Object.assign(new Error('Active chat changed.'), { code: 'CHAT_CHANGED' });
+        assertValid();
         if (pauseRequested()) throw pauseError();
         if (segmentCallBudgetExceeded()) throw segmentCallBudgetError();
         const narrativeChars = (chunk || []).reduce((sum, msg) => sum + compactBackfillMessageText(msg).length + 1, 0);
@@ -4141,7 +4266,7 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             return { actors: actorCount };
         }
         const registry = buildAliasRegistry(chatId);
-        const actors = collectBackfillActorsFromWindow(chatId, chunk, registry);
+        const actors = collectBackfillActorsFromWindow(chatId, chunk, registry, draft.list);
         if (!actors.length) {
             skippedSegments += 1;
             return { actors: 0 };
@@ -4159,7 +4284,8 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
         try {
             batchResult = await runBackfillActorBatch(actors, chunk, meta);
         } catch (error) {
-            if (['CHAT_CHANGED', 'PAUSE_REQUESTED', 'SEGMENT_CALL_LIMIT'].includes(error?.code)) throw error;
+            if (!valid()) throw staleError();
+            if (['BACKFILL_STALE', 'CHAT_CHANGED', 'PAUSE_REQUESTED', 'SEGMENT_CALL_LIMIT'].includes(error?.code)) throw error;
             if (depth < BACKFILL_NARRATIVE_RETRY_DEPTH && chunk.length > 1) {
                 narrativeSplitCount += 1;
                 const parts = splitBackfillChunkBalanced(chunk);
@@ -4192,31 +4318,31 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
 
         actors.forEach(actor => uniqueActors.add(actor.actorId));
         if (!(batchResult.parsed.actors || []).length) emptySegments += 1;
-        const applied = applyModelResult(chatId, actors, batchResult.parsed, batchResult.packets, cfg, 'backfill');
-        await saveHiddenIntentions(chatId, applied.list);
-        await canonicalizeStoredIntentions(chatId);
+        assertValid();
+        const applied = applyModelResult(chatId, actors, batchResult.parsed, batchResult.packets, cfg, 'backfill', reader, draft);
+        draft.list = applied.list;
+        await canonicalizeStoredIntentions(chatId, draft, reader);
         created += Number(applied.diagnostics.additionsAccepted || 0);
         updated += Number(applied.diagnostics.updatesApplied || 0);
         parked += Number(applied.diagnostics.parked || 0);
         reactivated += Number(applied.diagnostics.reactivated || 0);
-        rejected += applied.diagnostics.rejected?.length || 0;
+        rejected += (applied.diagnostics.rejected?.length || 0) + (applied.diagnostics.suppressed || []).filter(item => String(item.reason || '').startsWith('rumor-related')).length;
         rotations.push(...(applied.diagnostics.rotations || []));
         return { actors: actors.length };
     };
 
     // Final lifecycle cleanup is deterministic and token-free. The manual repair button uses the same engine.
 
-    try {
         for (const segmentIndex of segmentIndexes) {
-            if (getChatId() !== chatId) return cancelForChatChange();
+            assertValid();
             if (pauseRequested()) { pausedByUser = true; break; }
             activeSegmentCallStart = completedCalls;
             const chunk = messageChunks[segmentIndex];
             const first = chunk[0]?._nwstIndex;
             const last = chunk[chunk.length - 1]?._nwstIndex;
             nwstToast(`Backfilling Hidden Intentions segment ${segmentIndex + 1}/${totalHistoryChunks} (M${first}–M${last})...`, 'info');
-            const intentionsSnapshot = getHiddenIntentions(chatId);
-            const redirectsSnapshot = { ...(getHiddenIntentionsState(chatId).recordIdRedirects || {}) };
+            const segmentSnapshot = copy(draft);
+            const failuresSnapshot = copy(failures);
             const metricsSnapshot = { created, updated, parked, reactivated, rejected, emptySegments, skippedSegments };
             const actorSnapshot = Array.from(uniqueActors);
             const rotationLength = rotations.length;
@@ -4227,14 +4353,12 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                 await persistProgress();
                 if (pauseRequested()) { pausedByUser = true; break; }
             } catch (segmentError) {
-                // A chronological segment is one transaction even when internal
-                // actor or narrative splitting was required. Roll back every
-                // partial sub-result before preserving the checkpoint.
-                await saveHiddenIntentions(chatId, intentionsSnapshot);
-                await saveHiddenIntentionsState(chatId, {
-                    ...getHiddenIntentionsState(chatId),
-                    recordIdRedirects: redirectsSnapshot
-                });
+                // Nothing from a failed segment was persisted. Never replay
+                // a previous ledger over a user edit or another timeline.
+                if (!valid() || segmentError?.code === 'BACKFILL_STALE' || segmentError?.code === 'NWST_PERSISTENCE_UNCERTAIN') throw segmentError;
+                draft = segmentSnapshot;
+                successfulSegments.delete(segmentIndex);
+                failures = failuresSnapshot;
                 created = metricsSnapshot.created;
                 updated = metricsSnapshot.updated;
                 parked = metricsSnapshot.parked;
@@ -4251,17 +4375,13 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
                     await persistProgress();
                     break;
                 }
-                if (segmentError?.code === 'CHAT_CHANGED') {
-                    await persistProgress();
-                    return cancelForChatChange();
-                }
                 const failure = {
                     segmentIndex,
                     startMessage: Number.isInteger(first) ? first : null,
                     endMessage: Number.isInteger(last) ? last : null,
                     code: String(segmentError?.code || 'MODEL_RESPONSE_FAILURE'),
-                    error: String(segmentError?.message || segmentError).slice(0, 700),
-                    responsePreview: String(segmentError?.responsePreview || '').slice(0, 1200),
+                    error: reader.active && !reader.allow(String(segmentError?.message || segmentError)) ? 'Related provider failure detail held.' : String(segmentError?.message || segmentError).slice(0, 700),
+                    responsePreview: reader.active ? '' : String(segmentError?.responsePreview || '').slice(0, 1200),
                     requestChars: Number(segmentError?.requestChars || 0),
                     reasoningChars: Number(segmentError?.reasoningChars || 0),
                     finishReason: String(segmentError?.finishReason || '').slice(0, 120),
@@ -4275,28 +4395,40 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             }
         }
 
+        if (pauseRequested()) pausedByUser = true;
         let finalPassCompleted = false;
         let localFinalRepairSummary = '';
         const allExtractionComplete = successfulSegments.size >= totalHistoryChunks && failures.filter(item => item.segmentIndex >= 0).length === 0;
+        assertValid();
         if (allExtractionComplete && !recoveryAbort && !pausedByUser) {
-            await canonicalizeStoredIntentions(chatId);
-            const repair = await repairHiddenIntentions(chatId, { createBackup: false, source: 'backfill_finalization' });
-            localFinalRepairSummary = repair.summary;
+            await canonicalizeStoredIntentions(chatId, draft, reader);
+            const repair = await repairHiddenIntentions(chatId, { createBackup: false, source: 'backfill_finalization', draft });
+            // Automatic repair may merge or remove multiple records. Where a
+            // proposed repair would touch a reserved claim, hold the repair
+            // rather than guessing which merge inputs were legitimate.
+            const old = new Map(draft.list.map(item => [item.id, item]));
+            const next = new Map(repair.list.map(item => [item.id, item]));
+            const affected = [...new Set([...old.keys(), ...next.keys()])].filter(id => JSON.stringify(old.get(id)) !== JSON.stringify(next.get(id)));
+            const safeRepair = affected.every(id => reader.allow(recordText(next.get(id)), 'destructive', recordText(old.get(id))));
+            if (safeRepair) {
+                draft.list = repair.list;
+                Object.assign(draft.state, {lastRepairAt: Date.now(), lastRepairSource: 'backfill_finalization', lastRepairSummary: repair.summary});
+                localFinalRepairSummary = repair.summary;
+            } else {
+                localFinalRepairSummary = 'Related deterministic repairs held; existing records preserved.';
+            }
             finalPassCompleted = true;
         }
-
-        await canonicalizeStoredIntentions(chatId);
-        const finalCapResult = await enforceStoredWorkingSetCaps(chatId, cfg);
+        const finalCapResult = await cleanupDraft();
         parked += Number(finalCapResult.parked || 0);
         rotations.push(...(finalCapResult.rotations || []));
-        await purgeUserCharacterIntentions(chatId);
 
         const finishedAt = Date.now();
         const completedExtraction = successfulSegments.size;
         const summary = `${created} created; ${updated} updated; ${parked} parked; ${reactivated} reactivated; ${rejected} rejected; ${failures.length} failed call${failures.length === 1 ? '' : 's'}; ${emptySegments} valid empty segment${emptySegments === 1 ? '' : 's'}; ${completedExtraction}/${totalHistoryChunks} history segments completed in ${completedCalls} LLM call${completedCalls === 1 ? '' : 's'}; ${compactRetryCount} compact retr${compactRetryCount === 1 ? 'y' : 'ies'}; ${actorSplitCount} reactive actor split${actorSplitCount === 1 ? '' : 's'}; ${proactiveActorBatchCount} proactive actor batch${proactiveActorBatchCount === 1 ? '' : 'es'}; ${proactiveNarrativeBatchCount} proactive narrative batch${proactiveNarrativeBatchCount === 1 ? '' : 'es'}; ${rollbackCount} rollback${rollbackCount === 1 ? '' : 's'}; final cleanup ${finalPassCompleted ? 'local/no-cost' : 'pending'}${pausedByUser ? '; paused by user' : ''}.`;
-        const finalState = getHiddenIntentionsState(chatId);
+        const finalState = draft.state;
         const complete = completedExtraction >= totalHistoryChunks && failures.length === 0 && finalPassCompleted;
-        await saveHiddenIntentionsState(chatId, {
+        await commit({
             ...finalState,
             scanInProgress: false,
             backfillInProgress: false,
@@ -4352,13 +4484,8 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             lastError: complete || pausedByUser ? '' : (recoveryAbort
                 ? 'Backfill paused only after compact no-think recovery, actor splitting, smaller chronological retries, and oversized single-message fragmentation were exhausted. Completed segments and the failed segment rollback were preserved. Press Debug Backfill to retry the same checkpoint.'
                 : `${failures.length} call${failures.length === 1 ? '' : 's'} failed. Press Debug Backfill to retry only failed work.`)
-        });
-        await saveHiddenIntentionsBackfillCheckpoint(chatId, {
-            intentions: getHiddenIntentions(chatId),
-            runtimeState: getHiddenIntentionsState(chatId),
-            source: complete ? 'complete' : (pausedByUser ? 'paused' : 'incomplete')
-        });
-        activeBackfillChatId = null;
+        }, complete ? 'complete' : (pausedByUser ? 'paused' : 'incomplete'));
+        reader.report();
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('notebook', 'settings');
 
         if (complete) {
@@ -4388,24 +4515,14 @@ export async function runHiddenIntentionsBackfill({ expectedChatId = null, force
             validation: summary
         };
     } catch (error) {
-        activeBackfillChatId = null;
-        console.error('[NWST HiddenIntentions] Backfill failed:', error);
-        const failedState = getHiddenIntentionsState(chatId);
-        await saveHiddenIntentionsState(chatId, {
-            ...failedState,
-            scanInProgress: false,
-            backfillInProgress: false,
-            backfillFinishedAt: Date.now(),
-            backfillPauseRequested: false,
-            lastError: error?.message || String(error)
-        });
-        await saveHiddenIntentionsBackfillCheckpoint(chatId, {
-            intentions: getHiddenIntentions(chatId),
-            runtimeState: getHiddenIntentionsState(chatId),
-            source: 'unexpected_stop'
-        });
-        nwstToast('Hidden Intentions backfill stopped unexpectedly. Completed segments were preserved; check F12.', 'error');
+        console.error('[NWST HiddenIntentions] Backfill stopped:', error);
+        // Do not persist a stale failure marker, partial draft, or rollback.
+        // The durable checkpoint remains the last atomic commit. A subsequent
+        // operation recovers an orphaned lock through the normal resume path.
+        nwstToast('Hidden Intentions backfill stopped. The last committed checkpoint was preserved; retry after checking the current chat.', 'warning');
         return false;
+    } finally {
+        if (activeBackfillChatId === chatId) activeBackfillChatId = null;
     }
 }
 

@@ -1,3 +1,4 @@
+import { captureRumorReader, recordText } from './rumorReader.js';
 /* eslint-disable */
 // =============================================================================
 // NWST Secrets Sidecar — llm/secretsSidecar.js
@@ -31,7 +32,7 @@
 // IT DOES NOT decide injection. It only produces scene comprehension.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId } from '../utils.js?v=1.3.92';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { isEnabled, isPaused, getSidecarScanRange } from '../settings.js';
@@ -210,13 +211,15 @@ export function getSidecarState(chatId) {
     return getChatData(chatId, 'secretsSidecarState');
 }
 
-async function saveSidecarState(chatId, state) {
+async function saveSidecarState(chatId, state, validate = null) {
     if (!chatId) chatId = getChatId();
     if (!chatId) return;
     try {
-        await setChatData(chatId, 'secretsSidecarState', state);
+        await setChatData(chatId, 'secretsSidecarState', state, validate);
+        return true;
     } catch (e) {
         dlog('[NWST SecretsSidecar] Failed to save state:', e);
+        return false;
     }
 }
 
@@ -254,20 +257,25 @@ export async function runSecretsSidecar() {
 
     sidecarInFlight = true;
     try {
+        const reader = captureRumorReader(chatId);
         const registry = buildAliasRegistry(chatId);
         const scanRange = Math.max(1, parseInt(getSidecarScanRange(), 10) || 5);
         const recentMessages = getRecentProseMessages(scanRange);
         if (recentMessages.length === 0) return null;
 
+        const windowBaseline = JSON.stringify(recentMessages);
+        const rawCount = (SillyTavern.getContext().chat || []).length;
+        const valid = () => reader.validate() && (SillyTavern.getContext().chat || []).length === rawCount
+            && JSON.stringify(getRecentProseMessages(scanRange)) === windowBaseline;
         const userPrompt = buildSidecarPrompt(recentMessages, registry, secrets, getUserCharacterIdentity(chatId));
         const messages = [
             { role: 'system', content: SIDECAR_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt }
+            { role: 'user', content: userPrompt + reader.prompt(userPrompt) }
         ];
 
         dlog(`[NWST SecretsSidecar] Running scene analysis on last ${recentMessages.length}/${scanRange} prose messages...`);
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId) {
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM, validateBeforeSend: valid });
+        if (!valid()) {
             dlog('[NWST SecretsSidecar] Active chat changed during analysis; discarding stale sidecar result.');
             return null;
         }
@@ -275,6 +283,9 @@ export async function runSecretsSidecar() {
 
         const analysis = parseSidecarResponse(response, registry);
         if (!analysis) return null;
+        // Presence and scene classification are often expressed separately
+        // from the allegation. Treat a related scene analysis as one unit.
+        if (!reader.allow(recordText(analysis))) { reader.report(); return null; }
 
         // Stamp both raw and narrative counts. Presence freshness is based on
         // narrative overlap so utility/system messages cannot extend a stale
@@ -287,7 +298,7 @@ export async function runSecretsSidecar() {
         analysis.messageRangeStart = Math.max(1, analysis.analyzedAtMessageIndex - recentMessages.length + 1);
         analysis.messageRangeEnd = analysis.analyzedAtMessageIndex;
 
-        await saveSidecarState(chatId, analysis);
+        if (!await saveSidecarState(chatId, analysis, valid)) return null;
         dlog('[NWST SecretsSidecar] Scene analysis complete:', analysis);
 
         return analysis;

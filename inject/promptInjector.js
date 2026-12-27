@@ -45,18 +45,22 @@
 // reliably exposed by SillyTavern.getContext(). Import both prompt APIs from
 // their authoritative source so a refresh cannot fail before registration.
 import { extension_prompt_roles, setExtensionPrompt } from '../../../../../script.js';
-import { getCurrentDay, getForecast, getMoonPhases,
+import { getCurrentDay, getForecast, getMoonPhases, getExtraMoons,
          getEnabledConditions, getSeasonConfig, getCalendarConfig } from '../data/worldState.js';
+import { getWeatherNarrativeContext } from '../data/severeWeather.js';
 import { getActiveEvents } from '../data/events.js';
 import {
     isInjectCurrentDay, isInjectEvents, isInjectWorldConditions,
     getInjectionPlacement, getInjectionDepth, getInjectionDepthRole,
     isEnabled, isPaused, getDensityMode
 } from '../settings.js';
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
+import { captureAmbientRiskDelivery } from './ambientRiskInjection.js';
+import { buildRumorInjection, warmRumorInjection, rumorInjectionRequested } from './rumorInjection.js';
 import { buildSecretsInjection } from '../llm/secretsInjection.js';
 import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js';
 import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js';
+import { projectMoonStrips } from '../lib/moonIdentity.js';
 import { getMoonConfig } from '../data/moons.js';
 import { buildNagerHolidayPromptBlock } from '../data/nagerDate.js';
 import { dlog } from "../lib/debug.js";
@@ -109,7 +113,7 @@ function trimToWords(text, maxWords) {
  * @param {string} chatId
  * @returns {string} The injection text, or empty string if disabled
  */
-export function buildInjectionBlock(chatId) {
+export function buildInjectionBlock(chatId, includeRumor = true) {
     if (!isEnabled()) return '';
     if (!chatId) chatId = getChatId();
     if (!chatId) return '';
@@ -122,6 +126,8 @@ export function buildInjectionBlock(chatId) {
     if (day) {
         const dayBlock = buildCurrentDayBlock(day, chatId, mode);
         if (dayBlock) parts.push(dayBlock);
+        const severeWeather = getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0);
+        if (severeWeather) parts.push(severeWeather);
     }
 
     // Real-world holidays have their own per-chat injection toggle. They are
@@ -165,6 +171,11 @@ export function buildInjectionBlock(chatId) {
     // Secrets are injected as-is in all modes; they're already concise.
     const secretBlock = buildSecretsInjection(chatId);
     if (secretBlock) parts.push(secretBlock);
+
+    if (includeRumor && !isPaused()) {
+        const rumorBlock=buildRumorInjection(chatId);
+        if(rumorBlock)parts.push(rumorBlock);
+    }
 
     if (parts.length === 0) return '';
 
@@ -236,64 +247,32 @@ function buildCurrentDayBlock(day, chatId, mode) {
 
 function buildWeatherBlock(forecast, moonPhases, chatId, mode) {
     let block = '';
-
-    if (mode === 'token-budget') {
-        // Today's moon phase only — no forecast table, header preserved
-        if (moonPhases && moonPhases.length > 0) {
-            const today = moonPhases[0];
-            block += `## Moon Phases:\n  Today: ${today.phaseName} ${today.icon}\n`;
+    if (mode !== 'token-budget' && forecast?.length) {
+        block += '## 7-Day Forecast:\n';
+        for (const day of (mode === 'combined' ? forecast.slice(0,3) : forecast)) {
+            const precip = mode === 'combined' ? '' : `, precip: ${day.precipChance}%`;
+            block += `  ${day.label}: ${day.description || ''} (${day.highF}°F/${day.lowF}°F${precip})\n`;
         }
-        return block.trim();
-
-    } else if (mode === 'combined') {
-        // 3-day forecast + 4-day moon strip, markdown headers preserved
-        if (forecast && forecast.length > 0) {
-            block += '## 7-Day Forecast:\n';
-            const days = forecast.slice(0, 3);
-            for (const day of days) {
-                block += `  ${day.label}: ${day.description || ''} (${day.highF}°F/${day.lowF}°F)\n`;
-            }
-            if (forecast.length > 3) {
-                block += `  (+ ${forecast.length - 3} more days)\n`;
-            }
-        }
-        if (moonPhases && moonPhases.length > 0) {
-            if (block) block += '\n';
-            block += '## Moon Phases:\n';
-            for (const moon of moonPhases.slice(0, 4)) {
-                block += `  ${moon.label}: ${moon.phaseName} ${moon.icon}\n`;
-            }
-        }
-        return block.trim();
-
-    } else {
-        // Atmospheric — full 7-day with phenomena (current behavior, unchanged)
-        if (forecast && forecast.length > 0) {
-            block += '## 7-Day Forecast:\n';
-            for (const day of forecast) {
-                block += `  ${day.label}: ${day.description || ''} (${day.highF}°F/${day.lowF}°F, precip: ${day.precipChance}%)\n`;
-            }
-        }
-        if (moonPhases && moonPhases.length > 0) {
-            if (block) block += '\n';
-            block += '## Moon Phases:\n';
-            const moonConfig = getMoonConfig(chatId);
-            for (let i = 0; i < moonPhases.length; i++) {
-                const moon = moonPhases[i];
-                const phenomena = moonConfig.enableMoonPhenomena === false
-                    ? []
-                    : normalizeMoonPhenomena(moon.phenomena || [], {
-                        allowStandaloneBloodMoon: Array.isArray(moon.manualPhenomena) && moon.manualPhenomena.includes('🌕 Blood Moon')
-                    });
-                let line = `  ${moon.label}: ${moon.phaseName} ${moon.icon}`;
-                if (phenomena.length > 0) {
-                    line += `\n         ⚡ ${phenomena.join(' | ')}`;
-                }
-                block += line + '\n';
-            }
-        }
-        return block.trim();
+        if (mode==='combined' && forecast.length>3) block+=`  (+ ${forecast.length-3} more days)\n`;
     }
+    const config=getMoonConfig(chatId);
+    const strips=projectMoonStrips(config,moonPhases,getExtraMoons(chatId));
+    if (!strips.length) return block.trim();
+    if(block) block+='\n';
+    block+='## Moon Phases:\n';
+    const limit=mode==='token-budget'?1:mode==='combined'?4:7;
+    const labeled=strips.length>1 || strips[0].id!=='primary';
+    for (const strip of strips) {
+        if(labeled)block+=`  ${strip.name}:\n`;
+        for (const moon of strip.phases.slice(0,limit)) {
+            block+=`  ${mode==='token-budget'?'Today':moon.label}: ${moon.phaseName} ${moon.icon}\n`;
+            if(mode!=='combined' && mode!=='token-budget' && config.enableMoonPhenomena!==false) {
+                const phenomena=normalizeMoonPhenomena(moon.phenomena||[],{allowStandaloneBloodMoon:Array.isArray(moon.manualPhenomena)&&moon.manualPhenomena.includes('🌕 Blood Moon')});
+                if(phenomena.length)block+=`         ⚡ ${phenomena.join(' | ')}\n`;
+            }
+        }
+    }
+    return block.trim();
 }
 
 // ── Events block builders ─────────────────────────────────────────────────
@@ -434,7 +413,7 @@ function clearLegacyRuntimePrompts() {
     }
 }
 
-function buildInjectionBlockWithState(chatId) {
+function buildInjectionBlockWithState(chatId, includeRumor = true) {
     if (!isEnabled()) return '';
 
     if (isPaused()) {
@@ -445,6 +424,8 @@ function buildInjectionBlockWithState(chatId) {
             const day = getCurrentDay(chatId);
             const dayBlock = buildCurrentDayBlock(day, chatId, mode);
             if (dayBlock) parts.push(dayBlock);
+        const severeWeather = getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0);
+        if (severeWeather) parts.push(severeWeather);
             const forecast   = getForecast(chatId);
             const moonPhases = getMoonPhases(chatId);
             const weatherBlock = buildWeatherBlock(forecast, moonPhases, chatId, mode);
@@ -463,36 +444,91 @@ function buildInjectionBlockWithState(chatId) {
         return `---\n\n# WORLD STATE\n\n${parts.join('\n\n')}\n\n---`;
     }
 
-    return buildInjectionBlock(chatId);
+    return buildInjectionBlock(chatId, includeRumor);
 }
 
+let rumorRegistrationRequested=false;
+let cachedBase=null;
+function combineRumor(base,chatId){
+    const rumor=isPaused()?'':buildRumorInjection(chatId);
+    if(!rumor)return base;
+    return base ? base.slice(0,-'\n\n---'.length)+'\n\n'+rumor+'\n\n---'
+        : '---\n\n# WORLD STATE\n\n'+rumor+'\n\n---';
+}
+function registerContent(content){
+    const config=getInjectionConfig(content);
+    if(!config){
+        setExtensionPrompt(INJECTION_KEY,'',0,0,false,extension_prompt_roles.SYSTEM);
+        return;
+    }
+    setExtensionPrompt(INJECTION_KEY,config.content,config.position,config.depth||0,false,config.role??extension_prompt_roles.SYSTEM);
+}
+// Native storage/permission changes update only the rumor portion of the
+// existing registered block, not the unrelated HI/Secrets/chat readers.
+function refreshRumorOnly(){
+    const chatId=getChatId();
+    if(!rumorRegistrationRequested&&!rumorInjectionRequested(chatId))return;
+    rumorRegistrationRequested=rumorInjectionRequested(chatId);
+    if(!cachedBase||!isChatScopeActive(cachedBase.scope)||cachedBase.paused!==isPaused()||!isEnabled()){
+        registerContent('');
+        return;
+    }
+    registerContent(combineRumor(cachedBase.text,chatId));
+    if(rumorRegistrationRequested)warmRumorInjection(chatId,refreshRumorOnly);
+}
 export function updateInjection() {
-    const chatId = getChatId();
-
-    // Always clear every identifier used by the broken/preview implementations.
-    // A live legacy extension prompt is a second paid prompt entry and may also
-    // mask the current entry in Prompt Inspector depending on host state.
+    if(artCapture&&!artCapture.current())clearAmbientRiskPrompt();
+    const chatId=getChatId();
+    rumorRegistrationRequested=rumorInjectionRequested(chatId);
     clearLegacyRuntimePrompts();
-
-    // A chat can briefly be absent while SillyTavern is loading or switching.
-    // Do not leave the previous chat's world state registered during that gap.
-    if (!chatId) {
-        setExtensionPrompt(INJECTION_KEY, '', 0, 0, false, extension_prompt_roles.SYSTEM);
-        return;
+    if(!chatId||!isEnabled()){
+        cachedBase=null;registerContent('');return;
     }
-
-    const config = getInjectionConfig();
-    if (!config) {
-        setExtensionPrompt(INJECTION_KEY, '', 0, 0, false, extension_prompt_roles.SYSTEM);
-        return;
-    }
-
-    setExtensionPrompt(
-        INJECTION_KEY, config.content, config.position,
-        config.depth || 0, false, config.role ?? extension_prompt_roles.SYSTEM
-    );
+    const base=buildInjectionBlockWithState(chatId,false);
+    cachedBase={scope:captureChatScope(),paused:isPaused(),text:base};
+    registerContent(combineRumor(base,chatId));
+    if(rumorRegistrationRequested)warmRumorInjection(chatId,refreshRumorOnly);
 }
 
+// Separate native runtime entry so the ART packet never lingers in the cached
+// World/HI/Rumor base. Rebuild only at actual RP generation (including native
+// dry-run previews); invalidate synchronously on eligibility or owner changes.
+const ART_PROMPT_KEY='nwst_ambient_risk_runtime';
+let artCapture=null,artLastIssued=null;
+function clearAmbientRiskPrompt(){
+    artCapture=null;
+    setExtensionPrompt(ART_PROMPT_KEY,'',0,0,false,extension_prompt_roles.SYSTEM);
+}
+function beginAmbientRiskPrompt(type,options={},dryRun=false){
+    clearAmbientRiskPrompt();
+    if(!['normal','swipe','regenerate','continue'].includes(type)||options?.quiet_prompt||options?.signal?.aborted)return;
+    const capture=captureAmbientRiskDelivery(getChatId());if(!capture)return;
+    const src={...capture,current:()=>!options?.signal?.aborted&&capture.current()};
+    const config=getInjectionConfig(src.text);if(!config)return;
+    artCapture=src;artLastIssued=src;
+    setExtensionPrompt(ART_PROMPT_KEY,src.text,config.position,config.depth||0,false,extension_prompt_roles.SYSTEM,
+        ()=>artCapture===src&&!options?.signal?.aborted&&src.current());
+}
+// ST 1.19 text/depth collection does not await its async array-filter
+// predicate. Clear the registry immediately and also retract only our exact
+// already-assembled packet at the native final-prompt hooks if it went stale.
+// Do not touch chat, other extensions, or the main provider transport.
+function guardAmbientRiskFinalPrompt(event){
+    const src=artLastIssued;
+    if(!src||artCapture===src&&src.current())return;
+    const escaped=src.text.split(/\s+/u).map(part=>part.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&')).join('\\s+');
+    const strip=value=>typeof value==='string'?value.replace(new RegExp(escaped,'gu'),''):value;
+    if(typeof event?.prompt==='string')event.prompt=strip(event.prompt);
+    const chat=event?.chat;
+    if(!Array.isArray(chat))return;
+    for(let i=chat.length-1;i>=0;i--){
+        const msg=chat[i];
+        if(typeof msg.content==='string'){const before=msg.content;msg.content=strip(before);if(msg.content!==before&&!msg.content.trim())chat.splice(i,1);}
+        else if(Array.isArray(msg.content))for(const part of msg.content)if(typeof part?.text==='string')part.text=strip(part.text);
+    }
+}
+function generationStart(){clearAmbientRiskPrompt();artLastIssued=null;updateInjection();}
+function changeChat(){clearAmbientRiskPrompt();updateInjection();}
 export function registerPromptInjection() {
     const { eventSource, event_types } = SillyTavern.getContext();
     // Keep the prior module instance's handler reference on window so a true
@@ -502,12 +538,23 @@ export function registerPromptInjection() {
         event_types.CHAT_CHANGED, event_types.GENERATION_STARTED,
         event_types.OAI_PRESET_CHANGED_AFTER, event_types.CHATCOMPLETION_SOURCE_CHANGED,
         event_types.APP_READY].filter(Boolean);
-    for (const event of new Set(events)) {
-        if (prior) eventSource.removeListener?.(event, prior);
-        eventSource.on(event, updateInjection);
+    const oldHandlers=typeof window!=='undefined'?window.__nwstArtPromptHandlers:null;
+    if(oldHandlers)for(const [event,handler] of oldHandlers)eventSource.removeListener?.(event,handler);
+    const handlers=new Map([...new Set(events)].map(event=>[event,event===event_types.GENERATION_STARTED?generationStart:event===event_types.CHAT_CHANGED?changeChat:updateInjection]));
+    for(const [event,handler] of [[event_types.GENERATION_AFTER_COMMANDS,beginAmbientRiskPrompt],
+        [event_types.GENERATION_ENDED,clearAmbientRiskPrompt],[event_types.GENERATION_STOPPED,clearAmbientRiskPrompt],
+        [event_types.GENERATE_AFTER_COMBINE_PROMPTS,guardAmbientRiskFinalPrompt],[event_types.CHAT_COMPLETION_PROMPT_READY,guardAmbientRiskFinalPrompt]])if(event)handlers.set(event,handler);
+    for(const [event,handler] of handlers){
+        if(prior&&!oldHandlers)eventSource.removeListener?.(event,prior);
+        eventSource.on(event,handler);
     }
-    if (typeof window !== 'undefined') window.__nwstPromptInjectionHandler = updateInjection;
-    updateInjection();
+    if (typeof window !== 'undefined') {
+        window.__nwstPromptInjectionHandler = updateInjection;
+        window.__nwstArtPromptHandlers=[...handlers];
+        window.__nwstInvalidateAmbientRiskInjection=clearAmbientRiskPrompt;
+        window.__nwstRefreshRumorInjection=refreshRumorOnly;
+    }
+    clearAmbientRiskPrompt();updateInjection();
 
     dlog('[NWST PromptInjector] Prompt injection registered.');
     dlog(`  - Density mode: ${getDensityMode()}`);
@@ -517,11 +564,11 @@ export function registerPromptInjection() {
     dlog(`  - Placement: ${getInjectionPlacement()}`);
 }
 
-export function getInjectionConfig() {
+export function getInjectionConfig(contentOverride = undefined) {
     if (!isEnabled()) return null;
     const placement = getInjectionPlacement();
     const chatId    = getChatId();
-    const content   = buildInjectionBlockWithState(chatId);
+    const content   = contentOverride === undefined ? buildInjectionBlockWithState(chatId) : contentOverride;
     if (!content) return null;
 
     const config = { content, depth: 0 };

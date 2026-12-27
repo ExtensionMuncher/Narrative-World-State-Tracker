@@ -1,3 +1,4 @@
+import { captureRumorReader, recordText } from './rumorReader.js';
 /* eslint-disable */
 // =============================================================================
 // NWST Secret Scanner — llm/secretScan.js
@@ -17,7 +18,7 @@
 // does NOT require chatHasData() to be false — it can be run multiple times.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { getNotebook, addSecret } from '../data/notebook.js';
@@ -138,10 +139,12 @@ function chunkMessages(messages, approxTokensPerChunk) {
 
 // ── Format a chunk for the LLM ─────────────────────────────────────────────
 
-function formatChunkForLLM(chunk, chunkNum, totalChunks, startMsg, endMsg) {
+function formatChunkForLLM(chunk, chunkNum, totalChunks, startMsg, endMsg, bounded = false) {
     let text = `CHUNK ${chunkNum}/${totalChunks} — Messages ${startMsg}–${endMsg}\n`;
 
-    if (chunkNum === 1) {
+    if (bounded) {
+        text += 'This chunk belongs to the captured initialization window; it may not start at the beginning or end at the current live chat. Use only supplied evidence.\n\n';
+    } else if (chunkNum === 1) {
         text += `This is the BEGINNING of the chat history. Pay special attention to character introductions, relationship dynamics, and any early setup that could imply secrets or hidden knowledge.\n\n`;
     } else if (chunkNum === totalChunks) {
         text += `This is the FINAL chunk — the most recent messages. Look for newly revealed secrets, knowledge that has changed hands, or new hidden information introduced.\n\n`;
@@ -160,8 +163,8 @@ function formatChunkForLLM(chunk, chunkNum, totalChunks, startMsg, endMsg) {
 
 // ── Build the synthesis prompt ─────────────────────────────────────────────
 
-function buildSynthesisPrompt(accumulatedContext, existingSecrets) {
-    let prompt = `You have analyzed the full chat history for secrets and hidden knowledge. Here is your accumulated analysis:\n\n`;
+function buildSynthesisPrompt(accumulatedContext, existingSecrets, bounded = false) {
+    let prompt = `You have analyzed ${bounded ? 'the supplied initialization narrative window' : 'the full chat history'} for secrets and hidden knowledge. Here is your accumulated analysis:\n\n`;
     prompt += accumulatedContext;
     prompt += `\n\nNow synthesize the COMPLETE set of new secrets as a JSON array of objects.\n\n`;
 
@@ -207,14 +210,22 @@ function buildSynthesisPrompt(accumulatedContext, existingSecrets) {
 
 // ── Parse LLM response ────────────────────────────────────────────────────
 
-function parseSecretsResponse(response) {
-    if (!response || typeof response !== 'string') return [];
+function parseSecretsResponse(response, strict=false) {
+    if (!response || typeof response !== 'string') return strict ? null : [];
 
     let jsonStr = response.trim();
 
     // Strip markdown fences
     const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fenceMatch) jsonStr = fenceMatch[1].trim();
+
+    if(strict){
+        try {
+            const value=JSON.parse(jsonStr);
+            const rows=Array.isArray(value)?value:Array.isArray(value?.secrets)?value.secrets:Array.isArray(value?.newSecrets)?value.newSecrets:null;
+            return rows&&rows.every(s=>s&&typeof s.title==='string'&&s.title.trim()&&typeof s.secret==='string'&&s.secret.trim())?rows:null;
+        } catch {return null;}
+    }
 
     // Find outermost array or object wrapper
     const arrMatch = jsonStr.match(/\[[\s\S]*\]/);
@@ -223,9 +234,9 @@ function parseSecretsResponse(response) {
     try {
         const parsed = JSON.parse(jsonStr);
         if (Array.isArray(parsed)) {
-            return parsed.filter(s => s && s.title && s.secret);
+            return strict && parsed.some(s=>!s||typeof s.title!=="string"||!s.title.trim()||typeof s.secret!=="string"||!s.secret.trim()) ? null : parsed.filter(s => s && s.title && s.secret);
         }
-        return [];
+        return strict ? null : [];
     } catch (e) {
         // Try extracting from object wrapper
         try {
@@ -239,7 +250,7 @@ function parseSecretsResponse(response) {
         } catch (e2) {
             console.warn('[NWST SecretScan] Could not parse response:', e2);
         }
-        return [];
+        return strict ? null : [];
     }
 }
 
@@ -282,13 +293,15 @@ function deduplicateSecrets(candidates, existingSecrets) {
  * @param {string} chatId - The chat ID to scan
  * @returns {Promise<number>} Number of new secrets added
  */
-export async function scanForSecrets(chatId) {
+export async function scanForSecrets(chatId, { validateContext = () => true, messages = null, classificationRequired = false } = {}) {
+    const unavailable=reason=>{if(classificationRequired)throw new Error(reason);return 0;};
     if (!chatId) chatId = getChatId();
     if (!chatId || getChatId() !== chatId) {
         dlog('[NWST SecretScan] Skipped stale secret scan because the active chat changed.');
-        return 0;
+        return unavailable('Secret classification chat changed');
     }
 
+    const reader = captureRumorReader(chatId, { historical: true, validateContext });
     // ── 1. Resolve Planning LLM profile ───────────────────────────────────
     const profile = resolveProfile(PLANNING_ROLE);
     if (!profile) {
@@ -296,13 +309,14 @@ export async function scanForSecrets(chatId) {
             'Secret scan requires a Planning LLM profile. Configure one in Settings → Connection Profiles.',
             'warning'
         );
-        return 0;
+        return unavailable('No Secrets planning connection');
     }
 
     nwstToast('Secret scan started — analyzing chat history...', 'info');
 
     // ── 2. Get ALL messages (same exception as batch scan) ─────────────────
-    const allMessages = getAllMessagesUnfiltered();
+    const bounded = Array.isArray(messages);
+    const allMessages = bounded ? messages : getAllMessagesUnfiltered();
     if (allMessages.length === 0) {
         nwstToast('No chat messages found to scan.', 'warning');
         return 0;
@@ -311,6 +325,8 @@ export async function scanForSecrets(chatId) {
     // ── 3. Get existing secrets for de-duplication ─────────────────────────
     const nb = getNotebook(chatId);
     const existingSecrets = Array.isArray(nb.secrets) ? nb.secrets : [];
+    const secretBaseline = JSON.stringify(existingSecrets);
+    const valid = () => reader.validate() && (!bounded || JSON.stringify(getNotebook(chatId).secrets || []) === secretBaseline);
 
     // ── 4. Chunk messages ──────────────────────────────────────────────────
     const maxContext = SillyTavern.getContext().maxContext || 8000;
@@ -329,18 +345,19 @@ export async function scanForSecrets(chatId) {
 
         nwstToast(`Secret scan: processing messages ${startMsg}–${endMsg}...`, 'info');
 
-        const chunkText = formatChunkForLLM(chunks[i], i + 1, chunks.length, startMsg, endMsg);
+        const chunkText = formatChunkForLLM(chunks[i], i + 1, chunks.length, startMsg, endMsg, bounded);
 
         const llmMessages = [
             { role: 'system', content: SECRET_CHUNK_PROMPT },
-            { role: 'user', content: chunkText }
+            { role: 'user', content: chunkText + reader.prompt(chunkText) }
         ];
 
-        const response = await generateWithProfile(profile, llmMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-        if (getChatId() !== chatId) {
+        const response = await generateWithProfile(profile, llmMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend: valid });
+        if (!valid()) {
             dlog('[NWST SecretScan] Discarded stale chunk result because the active chat changed.');
-            return 0;
+            return unavailable('Stale secret classification chunk');
         }
+        if(classificationRequired&&!response)throw new Error('Empty secret classification chunk');
         if (response) {
             accumulatedContext += `\n--- Chunk ${i + 1}/${chunks.length} Analysis ---\n${response}\n`;
         }
@@ -349,26 +366,29 @@ export async function scanForSecrets(chatId) {
     // ── 6. Synthesize final secrets list ───────────────────────────────────
     nwstToast('Secret scan: synthesizing results...', 'info');
 
-    const synthesisPrompt = buildSynthesisPrompt(accumulatedContext, existingSecrets);
+    const synthesisPrompt = buildSynthesisPrompt(accumulatedContext, existingSecrets, bounded);
 
     const synthMessages = [
-        { role: 'system', content: SECRET_SYNTHESIS_SYSTEM_PROMPT },
-        { role: 'user', content: synthesisPrompt }
+        { role: 'system', content: bounded ? SECRET_SYNTHESIS_SYSTEM_PROMPT.replace('full-chat secret scan','bounded initialization secret scan').replace('every message in the roleplay chat history','only the supplied narrative window').replace('ALL parts of the chat','ALL supplied messages').replace('Quality over quantity — 2-5 high-quality, well-developed secrets are better than 10 shallow ones.','No minimum or target count; zero is valid. Do not invent or infer unsupported secrets to populate the Notebook.') : SECRET_SYNTHESIS_SYSTEM_PROMPT },
+        { role: 'user', content: synthesisPrompt + reader.prompt(synthesisPrompt) }
     ];
 
-    const response = await generateWithProfile(profile, synthMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-    if (getChatId() !== chatId) {
+    const response = await generateWithProfile(profile, synthMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend: valid });
+    if (!valid()) {
         dlog('[NWST SecretScan] Discarded stale synthesis result because the active chat changed.');
-        return 0;
+        return unavailable('Stale secret classification synthesis');
     }
 
     if (!response) {
         nwstToast('Secret scan completed but no structured data was returned.', 'warning');
-        return 0;
+        return unavailable('Empty secret classification synthesis');
     }
 
     // ── 7. Parse ───────────────────────────────────────────────────────────
-    const candidates = parseSecretsResponse(response);
+    const parsed=parseSecretsResponse(response,classificationRequired);
+    if(parsed===null)return unavailable('Invalid secret classification response');
+    const candidates = parsed.filter(candidate => typeof candidate.title==='string' && candidate.title.trim() && typeof candidate.secret==='string' && candidate.secret.trim() && reader.allow(recordText(candidate)));
+    reader.report();
 
     if (candidates.length === 0) {
         nwstToast('No new secrets detected in the chat history.', 'info');
@@ -387,6 +407,8 @@ export async function scanForSecrets(chatId) {
     let addedCount = 0;
     for (const secret of newSecrets) {
         try {
+            if (!reader.validate()) {if(classificationRequired)throw new Error('Stale secret classification write');break;}
+            if (!deduplicateSecrets([secret], getNotebook(chatId).secrets || []).length) continue;
             await addSecret(chatId, {
                 title: secret.title || 'Untitled secret',
                 type: secret.type || 'character',
@@ -400,10 +422,11 @@ export async function scanForSecrets(chatId) {
                 triggerAnchors: Array.isArray(secret.triggerAnchors) && secret.triggerAnchors.length
                     ? { phrases: secret.triggerAnchors.filter(a => typeof a === 'string' && a.trim()) }
                     : undefined
-            });
+            }, reader.validate);
             addedCount++;
         } catch (err) {
             console.error('[NWST SecretScan] Failed to add secret:', err, secret);
+            if(classificationRequired)throw err;
         }
     }
 

@@ -82,7 +82,7 @@ function collectExtraNames(options = {}) {
 }
 
 function buildRoster(chatId, options = {}) {
-    const registry = buildAliasRegistry(chatId);
+    const registry = buildAliasRegistry(chatId, { messages: options.messages });
     const existingCommunities = getAllCommunities(chatId) || [];
     const extraCommunities = options.communities || [];
     const extraNames = collectExtraNames({ ...options, communities: [...existingCommunities, ...extraCommunities] });
@@ -217,9 +217,13 @@ async function requestParticipantCompletion(chatId, events, options, roster) {
     };
 
     try {
+        const reader = options.rumorReader;
+        if (reader) { reader.assert(); user.content += reader.prompt(user.content); }
         const response = await generateWithProfile(profile, [system, user], {
-            maxTokens: LLM_TOKEN_BUDGETS.SMALL
+            maxTokens: LLM_TOKEN_BUDGETS.SMALL,
+            ...(reader ? { validateBeforeSend: reader.validate } : {})
         });
+        if (reader && !reader.validate()) return [];
         return parseParticipantResponse(response);
     } catch (error) {
         console.warn('[NWST EventParticipants] Participant completion call failed:', error);

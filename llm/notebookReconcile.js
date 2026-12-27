@@ -26,10 +26,11 @@
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import {
-    getCoreField, getMysteryField, replaceCoreField, replaceMysteryField
+    getCoreField, getMysteryField, getNotebook, saveNotebook
 } from '../data/notebook.js';
 import { beginMutationBatch, recordMutation, commitMutationBatch } from '../data/notebookHistory.js';
 import { getChatId, nwstToast } from '../index.js';
+import { captureRumorReader } from './rumorReader.js';
 import { dlog } from '../lib/debug.js';
 
 // Field → bucket map for the three reconcilable ledger fields.
@@ -182,15 +183,17 @@ export async function runNotebookReconcile(chatId) {
     const total = fields.establishedFacts.length + fields.unresolvedDetail.length + fields.doNotForget.length;
     if (total < 2) return summary;
 
+    const reader=captureRumorReader(chatId);
+    const prompt=buildReconcileUserPrompt(fields);
     const messages = [
         { role: 'system', content: RECONCILE_SYSTEM_PROMPT },
-        { role: 'user', content: buildReconcileUserPrompt(fields) }
+        { role: 'user', content: prompt+reader.prompt(prompt) }
     ];
 
     let response;
     try {
         response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId) {
+        if (!reader.validate()) {
             dlog('[NWST Reconcile] Active chat changed during reconciliation; discarding stale result.');
             return summary;
         }
@@ -220,7 +223,14 @@ export async function runNotebookReconcile(chatId) {
     const fieldMutations = {}; // field -> { removed:[], added:[] }
 
     for (const op of operations) {
-        const result = applyOperation(op, working);
+        const trial=JSON.parse(JSON.stringify(working));
+        const result = op && applyOperation(op, trial);
+        if(result && !Object.entries(result).every(([field,diff])=>
+            diff.removed.every(text=>reader.allow(text,'destructive')) &&
+            diff.added.every(text=>reader.allow(text,'fact')))){
+            summary.skipped++;continue;
+        }
+        if(result)Object.assign(working,trial);
         if (!result) { summary.skipped++; continue; }
         summary.applied++;
         for (const [field, diff] of Object.entries(result)) {
@@ -230,21 +240,23 @@ export async function runNotebookReconcile(chatId) {
         }
     }
 
+    reader.report();
     if (summary.applied === 0) {
         nwstToast(`Reconciliation proposed ${summary.skipped} change(s) but none were valid.`, 'info');
         return summary;
     }
 
     // Persist the working fields and record one undoable batch.
+    // Stale field indexes/wording must never overwrite a concurrent user edit.
+    const current=getNotebook(chatId);
+    const unchanged=()=>reader.validate() && Object.keys(fields).every(field=>
+        JSON.stringify(getNotebook(chatId)[RECONCILE_FIELDS[field]][field])===JSON.stringify(fields[field]));
+    if(!unchanged())return {...summary,applied:0,skipped:operations.length};
+    for(const field of Object.keys(fieldMutations))current[RECONCILE_FIELDS[field]][field]=working[field];
+    await saveNotebook(chatId,current,unchanged);
     beginMutationBatch('Notebook reconciliation');
-    for (const [field, diff] of Object.entries(fieldMutations)) {
-        const scope = RECONCILE_FIELDS[field];
-        if (scope === 'core') {
-            await replaceCoreField(chatId, field, working[field]);
-        } else {
-            await replaceMysteryField(chatId, field, working[field]);
-        }
-        recordMutation(scope, field, diff.removed, diff.added);
+    for(const [field,diff] of Object.entries(fieldMutations)){
+        recordMutation(RECONCILE_FIELDS[field],field,diff.removed,diff.added);
     }
     await commitMutationBatch();
 

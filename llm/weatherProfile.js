@@ -6,7 +6,7 @@
 // reusable per-chat Weather Profile. It does NOT roll weather.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import { getSettingContext, getSettingContextProfiles } from '../data/worldState.js';
 import { makeDefaultWeatherProfile, upsertWeatherProfile, getWeatherProfilesState, saveWeatherProfilesState, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS, normalizeRegionalHazards } from '../data/severeWeather.js';
 import { dlog } from '../lib/debug.js';

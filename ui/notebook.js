@@ -11,6 +11,7 @@
 //   • Secrets: structured field entries (type, title, secret, whoKnows, whoDoesNotKnow, etc.)
 // =============================================================================
 
+import { refreshRumorSecretEditor } from './rumorMill.js';
 import { getChatId, nwstToast } from '../index.js';
 import { undoLastMutation, redoNextMutation, getHistoryStatus } from '../data/notebookHistory.js';
 import { runNotebookReconcile } from '../llm/notebookReconcile.js';
@@ -26,8 +27,8 @@ import {
     getHiddenIntentions, getHiddenIntentionsState,
     addHiddenIntention, updateHiddenIntention, deleteHiddenIntention,
     INTENTION_TYPES, INTENTION_DOMAINS
-} from '../data/hiddenIntentions.js';
-import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js?v=1.3.88';
+} from '../data/hiddenIntentions.js?v=1.3.92';
+import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js?v=1.3.92';
 import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
 import { getHiddenIntentionsConfig } from '../settings.js';
 
@@ -208,6 +209,7 @@ export function refreshNotebookUI() {
     refreshMysterySection();
     refreshHiddenIntentionsSection();
     refreshSecretsSection();
+    refreshRumorSecretEditor();
     refreshHistoryControls();
 }
 

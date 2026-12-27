@@ -34,10 +34,11 @@ import {
     getExtraMoons,
     getCondition } from '../data/worldState.js';
 import { getEventsGroupedByTier } from '../data/events.js';
-import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena } from '../llm/dayAdvancement.js';
+import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena, refreshExtraMoons } from '../llm/dayAdvancement.js';
 import { executeTimeSkip } from '../llm/timeskip.js';
+import { enabledMoonSlots, projectMoonStrips } from '../lib/moonIdentity.js';
 import { getMoonConfig } from '../data/moons.js';
-import { getScannerHealth } from '../llm/scanner.js?v=1.3.88';
+import { getScannerHealth } from '../llm/scanner.js?v=1.3.92';
 import { getNagerHolidaysForCurrentDate } from '../data/nagerDate.js';
 import { getWeatherHomeStatus } from '../data/severeWeather.js';
 
@@ -475,17 +476,19 @@ function wireHomeEvents() {
                             nwstToast('No date text entered. Using stored angle.', 'warning');
                             const storedAngle = getLunarAngle(chatId);
                             const newMoonPhases = generateMoonPhases(storedAngle, 7, 0, phenOptions);
-                            await replaceMoonPhases(chatId, newMoonPhases);
+                            if (enabledMoonSlots(getMoonConfig(chatId)).primary) await replaceMoonPhases(chatId, newMoonPhases);
+                            await refreshExtraMoons(chatId,0,phenOptions);
                         }
                     } else if (source === 'manual') {
                         const selectedPhase = window._nwstRegenPhase || phaseNames[0];
-                        await setMoonPhaseAnchor(chatId, selectedPhase);
-                        nwstToast(`Moon phase set to "${selectedPhase}".`, 'success');
+                        if(await setMoonPhaseAnchor(chatId, selectedPhase))
+                            nwstToast(`Moon phase set to "${selectedPhase}".`, 'success');
                     } else {
                         // 'stored' — use the direct stored angle without date parsing
                         const storedAngle = getLunarAngle(chatId);
                         const newMoonPhases = generateMoonPhases(storedAngle, 7, 0, phenOptions);
-                        await replaceMoonPhases(chatId, newMoonPhases);
+                        if (enabledMoonSlots(getMoonConfig(chatId)).primary) await replaceMoonPhases(chatId, newMoonPhases);
+                        await refreshExtraMoons(chatId,0,phenOptions);
                     }
                 };
 
@@ -670,12 +673,14 @@ async function saveCurrentDayEdit() {
     if (day.dateDisplay && day.dateDisplay !== oldDateDisplay) {
         const newAngle = computeLunarAngleFromDate(day.dateDisplay);
         const phaseInfo = getMoonPhaseForAngle(newAngle);
-        await setLunarAngle(chatId, newAngle);
+        const primaryEnabled=!!enabledMoonSlots(getMoonConfig(chatId)).primary;
+        if (primaryEnabled) await setLunarAngle(chatId, newAngle);
         // Compute phenomena in context of the edited day
         const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
         const phenOptions = buildMoonPhenomenaOptions(chatId, day, { cycleDays });
         const newMoonPhases = generateMoonPhases(newAngle, 7, 0, phenOptions);
-        await replaceMoonPhases(chatId, newMoonPhases);
+        if (primaryEnabled) await replaceMoonPhases(chatId, newMoonPhases);
+        await refreshExtraMoons(chatId,0,phenOptions);
         nwstToast(`Date changed — moon phases recalculated from date text. Anchored as "${phaseInfo.phaseName}" (${newAngle.toFixed(1)}°).`, 'info');
     }
 
@@ -823,6 +828,10 @@ function refreshScanHealthDisplay() {
         label = 'Cadence scanner paused.';
     } else if (status === 'scanning') {
         label = `Cadence scan running · ${health.backlog || 0} message${health.backlog === 1 ? '' : 's'} queued`;
+    } else if (status === 'recovery-uncertain') {
+        label = 'Initialization save uncertain · reopen this chat before retrying';
+    } else if (status === 'recovery-pending') {
+        label = 'Initialization incomplete · resume in Settings';
     } else if (status === 'warmup') {
         const progress = Math.min(health.warmupProgress || 0, health.warmupFloor || 0);
         label = `Scanner warmup ${progress}/${health.warmupFloor} · first scan in ${health.nextIn} message${health.nextIn === 1 ? '' : 's'}`;
@@ -1025,7 +1034,8 @@ function refreshMoonDisplay() {
         return;
     }
 
-    if (!moonPhases || moonPhases.length === 0) {
+    const strips=projectMoonStrips(moonConfig,moonPhases,getExtraMoons(chatId));
+    if (!strips.length) {
         _setHtmlIfChanged('nwst-moon-strip', '<div class="nwst-nb-empty">No moon phase data yet.</div>');
         return;
     }
@@ -1067,31 +1077,18 @@ function refreshMoonDisplay() {
         </div>`;
     };
 
-    const extraMoons = getExtraMoons(chatId);
-    const multiMoon = extraMoons.length > 0;
-
     let html = '';
-    if (multiMoon) {
-        // Multiple moons: each gets a labeled full-width row
-        const configured = moonConfig.moons || [];
-        const primaryName = (configured[0] && configured[0].name) || 'The Moon';
-        html += `<div style="flex-basis:100%;font-size:11px;color:#888;font-weight:600;margin:2px 0 0">${escapeHTML(primaryName)}</div>`;
-        html += `<div style="flex-basis:100%;display:flex;gap:6px;overflow-x:auto">`;
-        for (let i = 0; i < moonPhases.length; i++) html += buildMoonDay(moonPhases[i], i, true);
-        html += `</div>`;
-        for (const em of extraMoons) {
-            if (!em || !Array.isArray(em.phases) || em.phases.length === 0) continue;
-            html += `<div style="flex-basis:100%;font-size:11px;color:#888;font-weight:600;margin:6px 0 0">${escapeHTML(em.name || 'Moon')}</div>`;
-            html += `<div style="flex-basis:100%;display:flex;gap:6px;overflow-x:auto">`;
-            for (let i = 0; i < em.phases.length; i++) html += buildMoonDay(em.phases[i], i, false);
-            html += `</div>`;
+    const labeled = strips.length > 1 || strips[0].id !== 'primary';
+    if (labeled) {
+        for (const moon of strips) {
+            html += `<div style="flex-basis:100%;font-size:11px;color:#888;font-weight:600;margin:2px 0 0">${escapeHTML(moon.name)}</div>`;
+            html += '<div style="flex-basis:100%;display:flex;gap:6px;overflow-x:auto">';
+            for (let i=0;i<moon.phases.length;i++) html+=buildMoonDay(moon.phases[i],i,moon.id==='primary');
+            html += '</div>';
         }
-        // The container is display:flex — let the rows stack
         html = `<div style="display:flex;flex-wrap:wrap;width:100%">${html}</div>`;
     } else {
-        for (let i = 0; i < moonPhases.length; i++) {
-            html += buildMoonDay(moonPhases[i], i, true);
-        }
+        for(let i=0;i<strips[0].phases.length;i++) html+=buildMoonDay(strips[0].phases[i],i,true);
     }
 
     // Only update DOM and re-wire events if the HTML actually changed

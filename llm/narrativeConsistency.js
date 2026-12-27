@@ -1,3 +1,4 @@
+import { captureRumorReader, recordText } from './rumorReader.js';
 /* eslint-disable */
 // =============================================================================
 // NWST Narrative Consistency — llm/narrativeConsistency.js
@@ -20,7 +21,7 @@
 // so every run crashed silently inside its try/catch.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import { buildAliasRegistry } from '../data/aliasRegistry.js';
 import {
     getAllSecrets, addMysteryBullet, updateSecret,
@@ -88,28 +89,30 @@ export async function runConsistencyCheck(options = {}) {
             return summary;
         }
 
+        const reader = captureRumorReader(chatId, { historical: !!options.deepScan, validateContext: options.validateContext || (()=>true) });
         const secrets = getAllSecrets(chatId).filter(s => getSecretStatus(s) !== 'archived');
         if (secrets.length === 0) {
             if (options.manual) nwstToast('No active secrets to check.', 'info');
             return summary;
         }
 
-        const recentMessages = getRecentSceneMessages(!!options.visibleOnly, !!options.deepScan);
+        const bounded=Array.isArray(options.messages);
+        const recentMessages = bounded ? options.messages.slice(-20) : getRecentSceneMessages(!!options.visibleOnly, !!options.deepScan);
         if (recentMessages.length === 0) {
             if (options.manual) nwstToast('No messages in range to scan.', 'info');
             return summary;
         }
-        const sceneCharacters = detectSceneCharactersFromMessages(recentMessages);
+        const sceneCharacters = detectSceneCharactersFromMessages(recentMessages, bounded ? options.messages : null);
         const userPrompt = buildConsistencyPrompt(secrets, recentMessages, sceneCharacters);
 
         const messages = [
             { role: 'system', content: CONSISTENCY_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt }
+            { role: 'user', content: userPrompt + reader.prompt(userPrompt) }
         ];
 
         dlog('[NWST NarrativeConsistency] Running consistency check...');
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId || (options.expectedChatId && options.expectedChatId !== chatId)) {
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM, validateBeforeSend: reader.validate });
+        if (!reader.validate()) {
             dlog('[NWST NarrativeConsistency] Active chat changed during scan; discarding stale result.');
             return summary;
         }
@@ -122,47 +125,57 @@ export async function runConsistencyCheck(options = {}) {
         if (findings === null) {
             // Unparseable response — keep the old note-only behavior as a fallback
             // so a chatty model still leaves a trace instead of vanishing.
+            if (!reader.allow(response)) { reader.report(); return summary; }
             await addMysteryBullet(chatId, 'inconsistenciesFlagged',
-                `[Narrative Consistency] Unstructured report: ${response.trim().substring(0, 200)}`);
+                `[Narrative Consistency] Unstructured report: ${response.trim().substring(0, 200)}`, reader.validate);
             if (options.manual) nwstToast('Consistency scan returned an unreadable response — raw note saved to Inconsistencies.', 'warning');
             return summary;
         }
 
         summary.ran = true;
-        const currentMsgIndex = getCurrentMessageCount();
+        const currentMsgIndex = bounded ? options.messageCount : getCurrentMessageCount();
 
+        const ownUpdates = new Map();
         for (const f of findings) {
             if (!f || typeof f.secretTitle !== 'string') continue;
-            const secret = matchSecretByTitle(secrets, f.secretTitle);
+            const initial = matchSecretByTitle(secrets, f.secretTitle);
+            const secret = ownUpdates.get(initial?.id) || initial;
             if (!secret) {
                 dlog(`[NWST NarrativeConsistency] Finding references unknown secret: "${f.secretTitle}" — skipped.`);
                 continue;
             }
 
+            if (!reader.validate()) break;
+            if (!reader.allow(recordText(f), 'destructive', recordText(secret))) continue;
+            const unchanged = () => reader.validate() && JSON.stringify(getAllSecrets(chatId).find(item => item.id === secret.id)) === JSON.stringify(secret);
+            if (!unchanged()) continue;
             if (f.type === 'knowledge_change' && Array.isArray(f.charactersWhoLearned)) {
                 const knowledgeSources = Array.isArray(f.knowledgeSources) ? f.knowledgeSources : [];
                 const confirmedKnowers = [...f.charactersWhoLearned, ...knowledgeSources];
-                const applied = await applyKnowledgeChange(chatId, secret, confirmedKnowers);
+                const applied = await applyKnowledgeChange(chatId, secret, confirmedKnowers, unchanged);
                 if (applied > 0) {
+                    ownUpdates.set(secret.id, getAllSecrets(chatId).find(item => item.id === secret.id));
                     summary.knowledgeChanges += applied;
                     const sourceNote = knowledgeSources.length > 0
                         ? ` Source knower(s) confirmed: ${knowledgeSources.join(', ')}.`
                         : '';
                     await addMysteryBullet(chatId, 'inconsistenciesFlagged',
-                        `[Consistency] ${f.charactersWhoLearned.join(', ')} learned "${secret.title}" — whoKnows updated.${sourceNote} ${f.detail || ''}`.trim());
+                        `[Consistency] ${f.charactersWhoLearned.join(', ')} learned "${secret.title}" — whoKnows updated.${sourceNote} ${f.detail || ''}`.trim(), reader.validate);
                 }
             } else if (f.type === 'revealed') {
                 if (getSecretStatus(secret) === 'active') {
-                    await flagSecretForArchive(chatId, secret.id, 'revealed', currentMsgIndex);
+                    await flagSecretForArchive(chatId, secret.id, 'revealed', currentMsgIndex, unchanged);
+                    ownUpdates.set(secret.id, getAllSecrets(chatId).find(item => item.id === secret.id));
                     summary.reveals++;
                 }
             } else if (f.type === 'contradiction') {
                 await addMysteryBullet(chatId, 'inconsistenciesFlagged',
-                    `[Consistency] Contradiction vs "${secret.title}": ${f.detail || '(no detail)'}`);
+                    `[Consistency] Contradiction vs "${secret.title}": ${f.detail || '(no detail)'}`, unchanged);
                 summary.contradictions++;
             }
         }
 
+        reader.report();
         // Player-facing result
         const parts = [];
         if (summary.knowledgeChanges) parts.push(`${summary.knowledgeChanges} knowledge update(s) applied`);
@@ -232,7 +245,7 @@ function knowledgeNamesMatch(a, b) {
  * "Mira Vale".
  * @returns {Promise<number>} how many characters were updated
  */
-async function applyKnowledgeChange(chatId, secret, learners) {
+async function applyKnowledgeChange(chatId, secret, learners, validate = null) {
     const whoKnows = (secret.whoKnows || []).slice();
     let whoDoesNotKnow = (secret.whoDoesNotKnow || []).slice();
     let applied = 0;
@@ -255,7 +268,7 @@ async function applyKnowledgeChange(chatId, secret, learners) {
     }
 
     if (applied > 0) {
-        await updateSecret(chatId, secret.id, { whoKnows, whoDoesNotKnow });
+        await updateSecret(chatId, secret.id, { whoKnows, whoDoesNotKnow }, validate);
         dlog(`[NWST NarrativeConsistency] "${secret.title}": moved ${applied} character(s) to whoKnows.`);
     }
     return applied;
@@ -316,9 +329,9 @@ function getRecentSceneMessages(visibleOnly = false, deepScan = false) {
     }
 }
 
-function detectSceneCharactersFromMessages(messages) {
+function detectSceneCharactersFromMessages(messages, runtimeMessages = null) {
     const characters = new Set();
-    const registry = buildAliasRegistry(getChatId());
+    const registry = buildAliasRegistry(getChatId(),{messages:runtimeMessages});
     for (const msg of messages || []) {
         for (const actorId of registry.scanProse(String(msg?.mes || ''))) {
             if (registry.isGroup(actorId) || registry.isUserPc(actorId)) continue;

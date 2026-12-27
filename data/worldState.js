@@ -30,7 +30,16 @@ import {
 } from './storage.js';
 import { getMaxSnapshotCount } from '../settings.js';
 import { dlog } from "../lib/debug.js";
-import { normalizeDateSub } from "../utils.js?v=1.3.88";
+import { normalizeDateSub } from "../utils.js?v=1.3.92";
+
+async function notifyHiddenIntentionsWorldChange(chatId, reason = 'World state changed.') {
+    try {
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        await markHiddenIntentionsDirty(chatId, [], reason, { worldDirty: true });
+    } catch (e) {
+        console.warn('[NWST WorldState] Could not mark Hidden Intentions world state dirty:', e);
+    }
+}
 
 // ── Current Day ───────────────────────────────────────────────────────────
 
@@ -48,7 +57,7 @@ export function getWorldState(chatId) {
  * @param {string} chatId
  * @param {object} worldState - Complete world state object
  */
-export async function saveWorldState(chatId, worldState) {
+export async function saveWorldState(chatId, worldState, validate = null, characterRewind = null) {
     let normalized = worldState;
     const currentDay = worldState?.currentDay;
     if (currentDay && Object.prototype.hasOwnProperty.call(currentDay, 'dateSub')) {
@@ -73,7 +82,10 @@ export async function saveWorldState(chatId, worldState) {
         };
     }
 
-    await setChatData(chatId, 'worldState', normalized);
+    if(characterRewind){
+        const {restoreStoredCharacterTimeline}=await import('./characterLibraryStorage.js');
+        await restoreStoredCharacterTimeline(chatId,characterRewind.state,normalized,validate,characterRewind.ambientRiskState);
+    }else await setChatData(chatId, 'worldState', normalized, validate);
 }
 
 /**
@@ -95,10 +107,10 @@ export function getCurrentDay(chatId) {
  * @param {string} chatId
  * @param {object} dayData - Partial currentDay fields to update
  */
-export async function updateCurrentDay(chatId, dayData) {
+export async function updateCurrentDay(chatId, dayData, validate = null) {
     const ws = getWorldState(chatId);
     ws.currentDay = { ...ws.currentDay, ...dayData };
-    await saveWorldState(chatId, ws);
+    await saveWorldState(chatId, ws, validate);
 }
 
 /**
@@ -106,10 +118,10 @@ export async function updateCurrentDay(chatId, dayData) {
  * @param {string} chatId
  * @param {object} newCurrentDay - Complete new currentDay object
  */
-export async function replaceCurrentDay(chatId, newCurrentDay) {
+export async function replaceCurrentDay(chatId, newCurrentDay, validate = null) {
     const ws = getWorldState(chatId);
     ws.currentDay = newCurrentDay;
-    await saveWorldState(chatId, ws);
+    await saveWorldState(chatId, ws, validate);
 }
 
 // ── Forecast ──────────────────────────────────────────────────────────────
@@ -129,10 +141,10 @@ export function getForecast(chatId) {
  * @param {string} chatId
  * @param {object[]} forecast - Array of 7 forecast entries
  */
-export async function replaceForecast(chatId, forecast) {
+export async function replaceForecast(chatId, forecast, validate = null) {
     const ws = getWorldState(chatId);
     ws.forecast = forecast;
-    await saveWorldState(chatId, ws);
+    await saveWorldState(chatId, ws, validate);
 }
 
 // ── Moon Phases ───────────────────────────────────────────────────────────
@@ -152,10 +164,10 @@ export function getMoonPhases(chatId) {
  * @param {string} chatId
  * @param {object[]} moonPhases - Array of 7 moon phase entries
  */
-export async function replaceMoonPhases(chatId, moonPhases) {
+export async function replaceMoonPhases(chatId, moonPhases, validate = null) {
     const ws = getWorldState(chatId);
     ws.moonPhases = moonPhases;
-    await saveWorldState(chatId, ws);
+    await saveWorldState(chatId, ws, validate);
 }
 
 /**
@@ -174,10 +186,10 @@ export function getExtraMoons(chatId) {
  * @param {string} chatId
  * @param {Array} extraMoons
  */
-export async function saveExtraMoons(chatId, extraMoons) {
+export async function saveExtraMoons(chatId, extraMoons, validate = null) {
     const ws = getWorldState(chatId);
     ws.extraMoons = Array.isArray(extraMoons) ? extraMoons : [];
-    await saveWorldState(chatId, ws);
+    await saveWorldState(chatId, ws, validate);
 }
 
 // ── World Conditions ──────────────────────────────────────────────────────
@@ -209,11 +221,12 @@ export function getCondition(chatId, conditionName) {
  * @param {string} conditionName - 'political' | 'social' | 'spiritual' | 'environmental'
  * @param {object} conditionData - Partial condition fields { enabled?, content? }
  */
-export async function updateCondition(chatId, conditionName, conditionData) {
+export async function updateCondition(chatId, conditionName, conditionData, validate = null) {
     const ws = getWorldState(chatId);
     if (ws.conditions[conditionName]) {
         ws.conditions[conditionName] = { ...ws.conditions[conditionName], ...conditionData };
-        await saveWorldState(chatId, ws);
+        await saveWorldState(chatId, ws, validate);
+        await notifyHiddenIntentionsWorldChange(chatId, `World condition changed: ${conditionName}.`);
     }
 }
 
@@ -229,6 +242,7 @@ export async function toggleConditionEnabled(chatId, conditionName) {
     if (ws.conditions[conditionName]) {
         ws.conditions[conditionName].enabled = !ws.conditions[conditionName].enabled;
         await saveWorldState(chatId, ws);
+        await notifyHiddenIntentionsWorldChange(chatId, `World condition toggled: ${conditionName}.`);
         return ws.conditions[conditionName].enabled;
     }
     return false;
@@ -240,8 +254,8 @@ export async function toggleConditionEnabled(chatId, conditionName) {
  * @param {string} conditionName
  * @param {string} content - The new condition text
  */
-export async function updateConditionContent(chatId, conditionName, content) {
-    await updateCondition(chatId, conditionName, { content });
+export async function updateConditionContent(chatId, conditionName, content, validate = null) {
+    await updateCondition(chatId, conditionName, { content }, validate);
 }
 
 /**
@@ -319,6 +333,7 @@ export async function saveSettingContextProfiles(chatId, library) {
     // Keep the legacy key mirrored because older NWST exports/builds and some
     // third-party tools still expect a simple settingContext string.
     await setChatData(chatId, 'settingContext', active?.content || '');
+    await notifyHiddenIntentionsWorldChange(chatId, 'Active Setting Context changed.');
     return normalized;
 }
 
@@ -525,8 +540,8 @@ export function getCalendarConfig(chatId) {
  * @param {string} chatId
  * @param {object} config - Calendar config object { enabled, months, monthNames, monthDays }
  */
-export async function saveCalendarConfig(chatId, config) {
-    await setChatData(chatId, 'calendarConfig', config);
+export async function saveCalendarConfig(chatId, config, validate = null) {
+    await setChatData(chatId, 'calendarConfig', config, validate);
 }
 
 // ── Starting Date / elapsed-story baseline ───────────────────────────────
@@ -568,8 +583,8 @@ export function getStartDate(chatId) {
  * @param {string} chatId
  * @param {object|null} anchor
  */
-export async function saveStartDate(chatId, anchor) {
-    await setChatData(chatId, 'startDate', anchor);
+export async function saveStartDate(chatId, anchor, validate = null) {
+    await setChatData(chatId, 'startDate', anchor, validate);
 }
 
 /**
@@ -618,21 +633,13 @@ export async function deleteSnapshot(chatId, rangeKey) {
 }
 
 export async function commitDayAdvanceSnapshot(chatId, rangeKey) {
-    if (!rangeKey) return false;
-    const snapshots = getSnapshots(chatId);
-    if (!Object.prototype.hasOwnProperty.call(snapshots, rangeKey)) return false;
-    snapshots[rangeKey] = { ...snapshots[rangeKey], pendingDayAdvance: false };
-    await setChatData(chatId, 'snapshots', snapshots);
-    return true;
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js');
+    return commitAmbientRiskBoundary(chatId,rangeKey,'daily');
 }
 
-export async function commitTimeSkipSnapshot(chatId, rangeKey) {
-    if (!rangeKey) return false;
-    const snapshots = getSnapshots(chatId);
-    if (!Object.prototype.hasOwnProperty.call(snapshots, rangeKey)) return false;
-    snapshots[rangeKey] = { ...snapshots[rangeKey], pendingTimeSkip: false };
-    await setChatData(chatId, 'snapshots', snapshots);
-    return true;
+export async function commitTimeSkipSnapshot(chatId, rangeKey, options = {}) {
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js');
+    return commitAmbientRiskBoundary(chatId,rangeKey,'skip',options);
 }
 
 
@@ -647,6 +654,17 @@ export async function commitTimeSkipSnapshot(chatId, rangeKey) {
  */
 export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsSnapshot, notebookSnapshot, snapshotMeta = {}) {
     const snapshots = getSnapshots(chatId);
+    const snapshotsBaseline=JSON.stringify(snapshots);
+    const initialization=snapshotMeta.initializationLandmark===true;
+    const sourceBaseline=initialization?JSON.stringify([getChatData(chatId,'worldState'),getChatData(chatId,'events'),getChatData(chatId,'notebook'),getChatData(chatId,'pendingEvents'),getChatData(chatId,'communities')]):null;
+    const characterState=getChatData(chatId,'characterLibraryState');
+    const characterBaseline=JSON.stringify(characterState);
+    const riskState=getChatData(chatId,'ambientRiskState');
+    const riskControls=getChatData(chatId,'ambientRiskControls');
+    const riskBaseline=JSON.stringify([riskState,riskControls]);
+    const worldBaseline=JSON.stringify(getChatData(chatId,'worldState'));
+    if((snapshotMeta.pendingDayAdvance||snapshotMeta.pendingTimeSkip)&&Object.values(snapshots).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip))throw Error('Recover existing pending story operation first.');
+    if(riskState&&riskState.cursor!==(worldStateSnapshot?.currentDay?.elapsedStoryDays??0))throw Error('ART snapshot cursor does not match story day.');
 
     // Handle both range keys ("123-456") and non-range keys ("day_1234567890", "batch_scan")
     const parts = rangeKey.split('-');
@@ -660,6 +678,9 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
         worldStateSnapshot,
         eventsSnapshot,
         notebookSnapshot,
+        rumorMillSnapshot: getChatData(chatId, 'rumorMill'),
+        ...(characterState?{characterLibraryStateSnapshot:characterState}:{}),
+        ...(riskState?{ambientRiskStateSnapshot:riskState}:{}),
         activeSettingContextProfileId: getSettingContextProfiles(chatId)?.activeProfileId || null,
         activeWeatherProfileId: getChatData(chatId, 'weatherProfiles')?.activeProfileId || null,
         weatherSimulationSnapshot: (() => {
@@ -673,7 +694,10 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
                 })) : []
             };
         })(),
+        ...(initialization?{initializationLandmark:true,pendingEventsSnapshot:getChatData(chatId,'pendingEvents'),communitiesSnapshot:getChatData(chatId,'communities')}:{}),
         savedAt: Date.now(),
+        ...(Number.isSafeInteger(snapshotMeta.characterNarrativeCount)&&snapshotMeta.characterNarrativeCount>=0?
+            {characterNarrativeCount:snapshotMeta.characterNarrativeCount}:{}),
         // Internal transaction marker. Undefined/false means the snapshot is a
         // normal user-visible rewind point. A true marker means a day advance
         // began mutating after this checkpoint but never reached commit.
@@ -695,7 +719,7 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
         Number(snapshots[b]?.savedAt || snapshots[b]?.messageRangeEnd || 0)
         - Number(snapshots[a]?.savedAt || snapshots[a]?.messageRangeEnd || 0));
     const excessLandmarks = [
-        ...newestFirst(allKeys.filter(k => k.startsWith('batch_scan'))).slice(1),
+        ...newestFirst(allKeys.filter(k => k.startsWith('batch_scan')||k.startsWith('initial_scan'))).slice(1),
         ...newestFirst(allKeys.filter(k => k.startsWith('pre_skip'))).slice(5)
     ];
     for (const key of excessLandmarks) delete snapshots[key];
@@ -704,10 +728,10 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
     if (allKeys.length > maxCount) {
         // Retain only the bounded landmark set above.
         const protected_keys = allKeys.filter(k =>
-            k.startsWith('batch_scan') || k.startsWith('pre_skip')
+            k.startsWith('batch_scan') || k.startsWith('initial_scan') || k.startsWith('pre_skip')
         );
         const pruneable = allKeys
-            .filter(k => !k.startsWith('batch_scan') && !k.startsWith('pre_skip'))
+            .filter(k => !k.startsWith('batch_scan') && !k.startsWith('initial_scan') && !k.startsWith('pre_skip'))
             .sort((a, b) => {
                 // Sort ascending by messageRangeEnd (oldest first = lowest end)
                 const endA = snapshots[a]?.messageRangeEnd ?? 0;
@@ -729,7 +753,7 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
         }
     }
 
-    await setChatData(chatId, 'snapshots', snapshots);
+    await setChatData(chatId, 'snapshots', snapshots, ()=> (!initialization||(snapshotMeta.validateContext?.()===true&&JSON.stringify(getSnapshots(chatId))===snapshotsBaseline&&JSON.stringify([getChatData(chatId,'worldState'),getChatData(chatId,'events'),getChatData(chatId,'notebook'),getChatData(chatId,'pendingEvents'),getChatData(chatId,'communities')])===sourceBaseline))&&JSON.stringify(getChatData(chatId,'characterLibraryState'))===characterBaseline&&JSON.stringify([getChatData(chatId,'ambientRiskState'),getChatData(chatId,'ambientRiskControls')])===riskBaseline&&(!riskState||JSON.stringify(getChatData(chatId,'worldState'))===worldBaseline));
 }
 
 /**
@@ -740,7 +764,7 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
  */
 export function getLatestSnapshot(chatId) {
     const snapshots = getSnapshots(chatId);
-    const keys = Object.keys(snapshots);
+    const keys = Object.keys(snapshots).filter(k=>!snapshots[k]?.initializationLandmark&&!k.startsWith('batch_scan')&&!k.startsWith('initial_scan'));
     if (keys.length === 0) return null;
 
     // Sort by messageRangeEnd descending, handling NaN values safely

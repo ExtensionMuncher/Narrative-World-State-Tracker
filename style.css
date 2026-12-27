@@ -761,11 +761,34 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     padding: 4px 6px;
     margin-bottom: 6px;
     background: color-mix(in srgb, var(--SmartThemeBodyColor) 8%, transparent);
     border-radius: 6px;
     opacity: 0.85;
+}
+
+.nwst-event-group-hdr > .nwst-event-group-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: normal;
+}
+
+.nwst-event-group-hdr > .nwst-events-tier-regen {
+    flex: 0 0 auto;
+    width: auto;
+    white-space: nowrap;
+}
+
+.nwst-event-group-hdr > .nwst-event-group-note {
+    flex: 1 0 100%;
+    min-width: 0;
+    font-size: 11px;
+    color: #999;
+    overflow-wrap: break-word;
+    text-align: left;
 }
 
 .nwst-event-item {
@@ -2114,3 +2137,199 @@
     color: var(--SmartThemeEmColor, #aaa);
     overflow-wrap: anywhere;
 }
+
+/* Rumor Mill uses native NWST cards, community entries, settings rows and buttons.
+   Constrain controls and long model-authored labels within the existing pane. */
+.nwst-rumor-section { display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.nwst-rumor-section *, .nwst-rumor-section *::before, .nwst-rumor-section *::after { box-sizing: border-box; }
+.nwst-rumor-section p { margin: 4px 0; }
+.nwst-rumor-section .nwst-btn-row { margin: 6px 0; }
+.nwst-rumor-section .menu_button { width: auto; max-width: 100%; min-width: 0; white-space: normal; margin: 0; }
+.nwst-rumor-section .menu_button:disabled { opacity: .5; cursor: not-allowed; }
+.nwst-rumor-enable-row { padding-top: 0; margin-bottom: 6px; }
+.nwst-rumor-enable-row .nwst-toggle:focus-within { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 22px; }
+.nwst-rumor-enable-row .nwst-toggle:has(input:disabled) { opacity: .5; }
+.nwst-rumor-toolbar { margin-top: 10px !important; }
+.nwst-rumor-card { min-width: 0; max-width: 100%; }
+.nwst-rumor-summary { white-space: pre-wrap; line-height: 1.6; margin-bottom: 6px; }
+.nwst-rumor-meta, .nwst-rumor-status, .nwst-rumor-notice { font-size: 11px; line-height: 1.5; color: var(--SmartThemeEmColor, #999); overflow-wrap: anywhere; }
+.nwst-rumor-notice:not(:empty), .nwst-rumor-status:not(:empty) { margin: 4px 0; }
+.nwst-rumor-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.nwst-rumor-filters .nwst-rumor-field { flex: 1 1 110px; }
+.nwst-rumor-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: 100%; margin-bottom: 8px; }
+.nwst-rumor-field input:not([type=checkbox]), .nwst-rumor-field textarea, .nwst-rumor-field select { width: 100%; min-width: 0; max-width: 100%; }
+.nwst-rumor-field.nwst-rumor-check { flex-direction: row; align-items: center; margin-bottom: 0; }
+.nwst-rumor-check input { flex-shrink: 0; }
+.nwst-rumor-entry-toggle { width: 100%; text-align: left; border: none; color: inherit; font: inherit; }
+.nwst-rumor-entry-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nwst-rumor-entry .nwst-community-body { overflow-wrap: anywhere; }
+.nwst-rumor-section details > summary { cursor: pointer; font-size: 12px; }
+.nwst-rumor-manage { margin: 6px 0 10px; border-bottom: 0.5px solid var(--SmartThemeBorderColor, #ddd); padding-bottom: 8px; }
+.nwst-rumor-enable-row { border-bottom: 0; padding-bottom: 0; }
+.nwst-rumor-enable-row .nwst-lbl { margin: 0; }
+.nwst-rumor-group { margin: 12px 0; }
+.nwst-rumor-group .nwst-rumor-check { justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 0; }
+.nwst-rumor-check input[type=checkbox] { order: 1; width: 16px; height: 16px; margin: 0; accent-color: #7F77DD; }
+.nwst-rumor-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 10px; align-items: end; }
+.nwst-rumor-footer { position: sticky; bottom: 0; z-index: 2; padding: 8px 0; background: var(--SmartThemeBlurTintColor, #222); backdrop-filter: blur(8px); }
+.nwst-rumor-footer > button.menu_button { flex: 1; }
+.nwst-rumor-secrets { margin-top: 8px; border-top: 0.5px solid var(--SmartThemeBorderColor, #ddd); }
+.nwst-rumor-secrets > summary { cursor: pointer; padding: 9px 0; font-size: 12px; font-weight: 500; }
+.nwst-rumor-secrets .nwst-lbl:first-child { display: none; }
+.nwst-rumor-status:not(:empty), .nwst-rumor-notice:not(:empty) { margin: 0; }
+.nwst-rumor-manage { font-size: 12px; }
+.nwst-rumor-filters .nwst-rumor-field { flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+.nwst-rumor-filters .nwst-rumor-field select { flex: 1; }
+.nwst-rumor-entry .nwst-community-body .nwst-btn-row { gap: 2px; margin: 8px -6px -4px; }
+.nwst-rumor-section .nwst-rumor-entry .nwst-btn-row > button.menu_button { background: transparent; border-color: transparent; padding: 4px 8px; }
+.nwst-rumor-section .nwst-rumor-entry .nwst-btn-row > button.menu_button:hover, .nwst-rumor-section .nwst-rumor-entry .nwst-btn-row > button.menu_button:focus-visible { border-color: var(--SmartThemeBorderColor, #ddd); }
+
+/* Character Library: native NWST controls, compact list-to-profile navigation. */
+.nwst-cl-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-family: inherit; }
+.nwst-cl-tab.nwst-tab-on { border-bottom-color: #7F77DD; }
+#nwst-pane-characters { min-width: 0; overflow-wrap: anywhere; }
+#nwst-pane-characters .nwst-cl-content, #nwst-pane-characters .nwst-cl-form { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+#nwst-pane-characters .nwst-cl-notice:empty { display: none; }
+#nwst-pane-characters .nwst-cl-notice { margin-bottom: 8px; font-size: 12px; }
+#nwst-pane-characters .nwst-cl-error { color: var(--SmartThemeQuoteColor, #e6a45a); font-weight: 500; }
+#nwst-pane-characters .nwst-cl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#nwst-pane-characters button.menu_button { max-width: 100%; min-width: 0; width: auto; height: auto; white-space: normal; overflow-wrap: anywhere; }
+#nwst-pane-characters .nwst-cl-list-item { width: 100%; text-align: left; font: inherit; color: inherit; min-width: 0; white-space: normal; }
+#nwst-pane-characters .nwst-cl-name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+#nwst-pane-characters .nwst-cl-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; }
+#nwst-pane-characters .nwst-cl-chevron { flex-shrink: 0; }
+#nwst-pane-characters .nwst-community-av { background: var(--SmartThemeChatScrollBarColor, #555); color: var(--SmartThemeBodyColor, #eee); flex-shrink: 0; }
+#nwst-pane-characters .nwst-cl-profile-head { display: flex; align-items: center; gap: 9px; }
+#nwst-pane-characters .nwst-cl-profile-head .nwst-community-av { width: 36px; height: 36px; }
+#nwst-pane-characters .nwst-cl-section { border-top: 0.5px solid var(--SmartThemeBorderColor, #ddd); padding-top: 10px; min-width: 0; }
+#nwst-pane-characters .nwst-cl-section > summary { cursor: pointer; }
+#nwst-pane-characters .nwst-cl-detail-row { display: grid; grid-template-columns: minmax(0, 115px) minmax(0, 1fr); gap: 8px; padding: 5px 0; }
+#nwst-pane-characters .nwst-cl-detail-row > div { white-space: pre-wrap; }
+#nwst-pane-characters .nwst-cl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+#nwst-pane-characters .nwst-cl-field > span:first-child { font-size: 12px; font-weight: 500; }
+#nwst-pane-characters input:not([type=checkbox]), #nwst-pane-characters textarea, #nwst-pane-characters select { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; }
+#nwst-pane-characters .nwst-cl-check { display: flex; gap: 5px; align-items: center; font-size: 12px; }
+#nwst-pane-characters .nwst-cl-resistance { border-bottom: 1px solid var(--SmartThemeBorderColor); padding-bottom: 8px; }
+#nwst-pane-characters .nwst-toggle:focus-within { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 22px; }
+@media (max-width: 400px) {
+  #nwst-pane-characters { padding: 10px; }
+  #nwst-pane-characters .nwst-cl-detail-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+
+/* CL5 community manager, aligned with native Character Library rows. */
+#nwst-communities-container {min-width:0;overflow-wrap:anywhere}
+#nwst-communities-container .nwst-com-content,
+#nwst-communities-container .nwst-com-form {display:flex;flex-direction:column;gap:9px;min-width:0}
+#nwst-communities-container .nwst-com-notice:empty {display:none}
+#nwst-communities-container .nwst-com-notice {margin:5px 0;font-size:12px}
+#nwst-communities-container .nwst-com-toggle {display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left;border:0;background:none;color:inherit;font:inherit;padding:0}
+#nwst-communities-container .nwst-community-hdr {cursor:default}
+#nwst-communities-container .nwst-com-toggle {cursor:pointer}
+#nwst-communities-container .nwst-com-name {display:flex;flex-direction:column;flex:1;min-width:0;overflow-wrap:anywhere}
+#nwst-communities-container .nwst-com-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px}
+#nwst-communities-container .nwst-community-av {flex-shrink:0}
+#nwst-communities-container .nwst-community-body {overflow-wrap:anywhere}
+#nwst-communities-container .nwst-cl-field {display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px}
+#nwst-communities-container .nwst-cl-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
+#nwst-communities-container .nwst-cl-check {display:flex;align-items:center;gap:5px;font-size:12px}
+#nwst-communities-container .nwst-com-member-edit {border-bottom:1px solid var(--SmartThemeBorderColor);padding-bottom:8px;display:flex;flex-direction:column;gap:5px}
+#nwst-communities-container .nwst-com-paragraph {white-space:pre-wrap;margin:0 0 8px}
+#nwst-communities-container .nwst-com-bullet {white-space:pre-wrap;border-top:1px solid var(--SmartThemeBorderColor);padding:4px 0}
+#nwst-communities-container .nwst-com-member {padding:3px 0}
+#nwst-communities-container .nwst-lbl {margin-top:10px}
+#nwst-communities-container input:not([type=checkbox]),#nwst-communities-container textarea,#nwst-communities-container select {box-sizing:border-box;width:100%;max-width:100%;min-width:0}
+#nwst-communities-container button.menu_button {max-width:100%;min-width:0;height:auto;white-space:normal;overflow-wrap:anywhere}
+#nwst-communities-container .nwst-toggle:focus-within {outline:2px solid currentColor;outline-offset:2px;border-radius:22px}
+#nwst-communities-container .nwst-cl-error {color:var(--SmartThemeQuoteColor,#e6a45a);font-weight:500}
+/* Stock menu_button may assign icon-width controls; text actions retain their label width. */
+#nwst-communities-container .nwst-cl-actions > button.menu_button,
+#nwst-communities-container .nwst-com-form > button.menu_button,
+#nwst-communities-container .nwst-com-member-edit > button.menu_button {
+    width:auto;flex:0 1 auto;min-width:min-content;overflow-wrap:normal;white-space:normal;
+}
+
+/* CL6-R1: RST-like inline expanding character card, native host colors. */
+#nwst-pane-characters .nwst-cl-inline-profile {
+    padding: 8px 10px; margin: 0 0 6px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 0 0 6px 6px; min-width: 0;
+}
+#nwst-pane-characters .nwst-cl-profile-card {display:flex; flex-direction:column; gap:8px}
+#nwst-pane-characters .nwst-cl-list-item[aria-expanded="true"] {border-bottom-left-radius:0;border-bottom-right-radius:0}
+#nwst-pane-characters .nwst-cl-profile-head .nwst-cl-name {gap:4px}
+#nwst-pane-characters .nwst-cl-profile-card input,
+#nwst-pane-characters .nwst-cl-profile-card select {box-sizing:border-box;width:100%;min-width:0}
+#nwst-pane-characters .nwst-cl-profile-card .nwst-cl-section {padding-top:6px}
+#nwst-pane-characters .nwst-cl-affiliations {overflow-wrap:anywhere; margin-bottom:5px}
+#nwst-pane-characters .nwst-cl-profile-card .nwst-cl-section > summary {font-weight:500; cursor:pointer}
+
+/* CL6-R2: keep the Character Library search text aligned with compact labels. */
+#nwst-pane-characters input.nwst-cl-search { font-size: 12px; }
+
+/* CL6-R6 UI correction: native compact roster selection controls. */
+#nwst-communities-container .nwst-cl-check > input[type=checkbox] {
+    appearance:auto; -webkit-appearance:checkbox; box-sizing:border-box;
+    width:16px; height:16px; min-width:16px; max-width:16px;
+    flex:0 0 16px; margin:0; padding:0; border-radius:3px;
+}
+#nwst-communities-container .nwst-cl-check {gap:8px; min-height:24px; cursor:pointer;}
+#nwst-communities-container .nwst-cl-check > span {min-width:0; overflow-wrap:anywhere;}
+#nwst-communities-container .nwst-cl-actions > button.menu_button {width:auto; max-width:100%; overflow-wrap:normal; word-break:normal;}
+
+#nwst-pane-characters .nwst-bulk-row{display:flex;align-items:center;gap:8px;min-width:0}
+#nwst-pane-characters .nwst-bulk-row .nwst-cl-list-item{flex:1;min-width:0}
+#nwst-pane-characters input.nwst-bulk-check{appearance:auto;width:16px;height:16px;min-width:16px;flex:0 0 16px;margin:4px}
+#nwst-pane-characters .nwst-cl-form[hidden]{display:none!important}
+
+#nwst-pane-characters .nwst-cl-portrait {width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+#nwst-pane-characters .nwst-cl-avatar-button {padding:0;flex-shrink:0;width:auto;min-width:0;background:transparent;border:0}
+#nwst-pane-characters .nwst-cl-avatar-button .nwst-community-av {overflow:hidden}
+
+/* Ambient Risk Tracker aligned with extension theme and controls. */
+.nwst-art-section { font-family: var(--SmartThemeBodyFont, system-ui, sans-serif); color: var(--SmartThemeBodyColor, inherit); }
+.nwst-art-section .nwst-art-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.nwst-art-section .nwst-art-header .nwst-lbl { margin:0; }
+.nwst-art-section .nwst-art-notice:empty { display:none; }
+.nwst-art-section .nwst-setting-sub { line-height:1.45; }
+.nwst-art-section .nwst-art-stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+.nwst-art-section .nwst-art-stat { display:flex; flex-direction:column; padding:8px 12px; border-radius:8px; background:color-mix(in srgb, var(--SmartThemeBodyColor) 8%, transparent); }
+.nwst-art-section .nwst-art-stat strong { font-size:18px; font-weight:600; }
+.nwst-art-section .nwst-art-stat span { font-size:11px; color:var(--SmartThemeEmColor,#999); }
+.nwst-art-section .nwst-art-odds { display:grid; grid-template-columns:1fr auto; column-gap:8px; margin:10px 0; font-size:12px; }
+.nwst-art-section .nwst-art-odds > progress, .nwst-art-section .nwst-art-odds > p { grid-column:1 / -1; }
+.nwst-art-section .nwst-art-meter { appearance:none; width:100%; height:4px; margin-top:3px; border:0; border-radius:2px; overflow:hidden; background:color-mix(in srgb, var(--SmartThemeBodyColor) 14%, transparent); }
+.nwst-art-section .nwst-art-meter::-webkit-progress-bar { background:transparent; }
+.nwst-art-section .nwst-art-meter::-webkit-progress-value { background:#7F77DD; }
+.nwst-art-section .nwst-art-meter::-moz-progress-bar { background:#7F77DD; }
+.nwst-art-section .nwst-art-toolbar { margin-top:12px; }
+.nwst-art-section fieldset { min-width:0; max-width:100%; margin:10px 0; padding:0 0 0 10px; border:0; border-left:2px solid var(--SmartThemeBorderColor,#ddd); background:transparent; }
+.nwst-art-section legend { padding:0; font-size:12px; font-weight:600; }
+.nwst-art-section > fieldset { border:0; padding:0; margin:0; }
+.nwst-art-section .nwst-community-hdr { cursor:default; flex-wrap:wrap; justify-content:space-between; }
+.nwst-art-section details { min-width:0; margin:0; border-bottom:0.5px solid var(--SmartThemeBorderColor,#ddd); }
+.nwst-art-section details > summary { cursor:pointer; padding:9px 0; font-size:12px; font-weight:500; }
+.nwst-art-section details[open] { padding-bottom:8px; }
+.nwst-art-section details details { margin-left:4px; padding-left:10px; border-bottom:0; border-left:2px solid var(--SmartThemeBorderColor,#ddd); }
+.nwst-art-section details details > summary { padding:6px 0; }
+.nwst-art-section .nwst-art-group { margin-top:18px; padding-top:12px; border-top:0.5px solid var(--SmartThemeBorderColor,#ddd); }
+.nwst-art-section .nwst-art-group > details:last-child, .nwst-art-section .nwst-art-group > div:last-child > details:last-child { border-bottom:0; }
+.nwst-art-section .nwst-art-group > .nwst-cl-field { margin-top:10px; }
+.nwst-art-section .nwst-art-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); column-gap:10px; align-items:end; }
+.nwst-art-section .nwst-art-wrap { flex-wrap:wrap; }
+.nwst-art-section .nwst-setting-label { min-width:0; overflow-wrap:anywhere; font-size:12px; }
+.nwst-art-section .nwst-cl-field { display:flex; flex-direction:column; gap:4px; margin:0 0 8px; font-size:12px; }
+.nwst-art-section .nwst-cl-field input[type="number"] { width:100%; }
+.nwst-art-section .nwst-cl-field.nwst-cl-check { flex-direction:row; align-items:center; justify-content:space-between; gap:10px; min-height:28px; margin:0; cursor:pointer; }
+.nwst-art-section .nwst-cl-check input { order:1; flex:0 0 16px; width:16px; height:16px; margin:0; accent-color:#7F77DD; }
+.nwst-art-section .nwst-art-footer { position:sticky; bottom:0; z-index:2; margin:14px 0 0; padding:10px 0; border-top:0.5px solid var(--SmartThemeBorderColor,#ddd); background:var(--SmartThemeBlurTintColor,#222); backdrop-filter:blur(8px); }
+.nwst-art-section .nwst-art-footer > button { flex:1; }
+.nwst-art-section .nwst-art-record .nwst-community-hdr { padding:6px 10px; }
+.nwst-art-section .nwst-art-record .nwst-community-hdr .nwst-setting-sub { margin:0; }
+.nwst-art-section .nwst-art-record .nwst-community-body { padding:7px 10px; }
+.nwst-art-section .nwst-art-record .nwst-community-body p { margin:0 0 2px; }
+.nwst-art-section .nwst-art-record .nwst-btn-row { margin:6px 0 0; }
+.nwst-art-section .nwst-art-summary { font-size:12px; }
+.nwst-art-section .nwst-art-pending { border:1px solid #7F77DD; }
+.nwst-art-section .nwst-toggle:focus-within { outline:2px solid currentColor; outline-offset:2px; border-radius:22px; }
+
+#nwst-communities-container input[type="search"] { font-size: 12px; }

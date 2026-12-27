@@ -161,10 +161,15 @@ async function approvePendingEvent(pendingId) {
             isNPC: Boolean(preparedEvent.isNPC),
             npcOrigin: preparedEvent.isNPC ? (preparedEvent.npcOrigin || (isDetected ? 'detected' : 'generated')) : null,
             origin: isDetected ? 'detected' : 'generated',
+            detectedAuthorityVersion: preparedEvent.detectedAuthorityVersion,
+            detectedTimingResolved: preparedEvent.detectedTimingResolved===true,
+            scheduledElapsedStart: preparedEvent.detectedTimingResolved===true?preparedEvent.scheduledElapsedStart:undefined,
+            scheduledElapsedEnd: preparedEvent.detectedTimingResolved===true?preparedEvent.scheduledElapsedEnd:undefined,
             scheduledDate: preparedEvent.tier === 'persistent' ? null : (preparedEvent.scheduledDate || null),
             resolutionCondition: preparedEvent.tier === 'persistent' ? (preparedEvent.resolutionCondition || null) : null,
             participants: Array.isArray(preparedEvent.participants) ? preparedEvent.participants : [],
-            sourceIntentionIds: Array.isArray(preparedEvent.sourceIntentionIds) ? preparedEvent.sourceIntentionIds : []
+            sourceIntentionIds: Array.isArray(preparedEvent.sourceIntentionIds) ? preparedEvent.sourceIntentionIds : [],
+            sourceRumorIds: preparedEvent.sourceRumorIds, sourceRumorVariants: preparedEvent.sourceRumorVariants
         });
 
         await setAllChatData(chatId, {
@@ -251,10 +256,15 @@ async function approveAllPending() {
                 isNPC: Boolean(ev.isNPC),
                 npcOrigin: ev.isNPC ? (ev.npcOrigin || (isDetected ? 'detected' : 'generated')) : null,
                 origin: isDetected ? 'detected' : 'generated',
+                detectedAuthorityVersion: ev.detectedAuthorityVersion,
+                detectedTimingResolved: ev.detectedTimingResolved===true,
+                scheduledElapsedStart: ev.detectedTimingResolved===true?ev.scheduledElapsedStart:undefined,
+                scheduledElapsedEnd: ev.detectedTimingResolved===true?ev.scheduledElapsedEnd:undefined,
                 scheduledDate: isPersistent ? null : (ev.scheduledDate || null),
                 resolutionCondition: isPersistent ? (ev.resolutionCondition || null) : null,
                 participants: Array.isArray(ev.participants) ? ev.participants : [],
-                sourceIntentionIds: Array.isArray(ev.sourceIntentionIds) ? ev.sourceIntentionIds : []
+                sourceIntentionIds: Array.isArray(ev.sourceIntentionIds) ? ev.sourceIntentionIds : [],
+                sourceRumorIds: ev.sourceRumorIds, sourceRumorVariants: ev.sourceRumorVariants
             });
             events.push(addedEvent);
             if (addedEvent?.tier === 'persistent') currentPersistent++;

@@ -13,25 +13,26 @@
 // Previous Day: NO API calls — restores saved snapshot exactly.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
 import { getSetting } from '../index.js';
 import { getSettingContext, getCurrentDay, updateCurrentDay,
          getForecast, replaceForecast, getMoonPhases, replaceMoonPhases,
          saveSnapshot, deleteSnapshot, commitDayAdvanceSnapshot, getLatestSnapshot, getSnapshots, getWorldState,
          getSeasonConfig, getCalendarConfig, getEraPin,
          getExtraMoons, saveExtraMoons } from '../data/worldState.js';
-import { computeDeterministicDate, advanceCurrentCalendarDate, applyForecastLabelsFromWeekday, parseCurrentCalendarDate, weekdayIndexFromDisplay, wrapDayCount, extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, addDaysToDate, daysBetweenCalendarDates, calendarMonthLayoutFor } from '../lib/calendarMath.js';
+import { computeDeterministicDate, advanceCurrentCalendarDate, applyForecastLabelsFromWeekday, parseCurrentCalendarDate, weekdayIndexFromDisplay, wrapDayCount, extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, addDaysToDate, daysBetweenCalendarDates, calendarMonthLayoutFor, gregorianWeekdayIndex, weekdayIndexForDayCount, dayOfYearFor } from '../lib/calendarMath.js';
 import { getAllEvents, saveAllEvents, rollEventHorizon, compactEventHorizon, classifyScheduledEventTier, reconcileEventTiers } from '../data/events.js';
 import { runEventValidityReview } from './eventValidity.js';
 import { getNotebook } from '../data/notebook.js';
 import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { dlog } from "../lib/debug.js";
-import { acquireStoryOperation, releaseStoryOperation, getActiveStoryOperation } from '../lib/storyOperationLock.js';
+import { acquireStoryOperation, releaseStoryOperation, getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
 
 // One in-memory owner per chat. The persisted snapshot marker below handles
 // interrupted/crashed operations across chat switches or page reloads.
 const dayAdvanceInFlight = new Set();
+import { enabledMoonSlots } from '../lib/moonIdentity.js';
 import { getMoonConfig, getMoonPhenomenonOverrides, getOverrideDisplayLabel } from '../data/moons.js';
 import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js';
 import { prepareSevereWeatherAdvance, commitPreparedWeather, formatSystemConstraint, getSevereWeatherConstraint, getWeatherProfileForecastContext } from '../data/severeWeather.js';
@@ -85,9 +86,9 @@ export function getLunarAngle(chatId) {
  * @param {string} chatId
  * @param {number} angle - Angle in degrees (will be normalized to 0-360)
  */
-export async function setLunarAngle(chatId, angle) {
+export async function setLunarAngle(chatId, angle, validate = null) {
     const normalized = ((angle % 360) + 360) % 360;
-    await updateCurrentDay(chatId, { lunarAngle: normalized });
+    await updateCurrentDay(chatId, { lunarAngle: normalized }, validate);
 }
 
 /**
@@ -271,11 +272,11 @@ export function generateMoonPhases(anchorAngle, numDays = 7, startOffset = 0, ph
  * @param {string} dateDisplay - The narrative date string (e.g. "Chrysanthemum Month · Seventh Day of the Waxing Moon")
  * @returns {number} Angle in degrees (0-360), 0 = New Moon
  */
-export function computeLunarAngleFromDate(dateDisplay) {
+export function computeLunarAngleFromDate(dateDisplay, dateSub = '', chatId = getChatId()) {
     if (!dateDisplay) return 0;
 
     const text = dateDisplay.toLowerCase().trim();
-    const cycleDays = getMoonConfig(getChatId()).moonCycleDays || 29.53058867;
+    const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
 
     // ── 1. Explicit phase name (highest priority) ────────────────
     // Build patterns from the MOON_PHASES array for future-proofing
@@ -327,6 +328,9 @@ export function computeLunarAngleFromDate(dateDisplay) {
         }
     }
 
+    const parsed= chatId ? parseCurrentCalendarDate(dateDisplay, dateSub, getCalendarConfig(chatId), getSetting('dateFormatDMY')===true) : null;
+    if (parsed) return ((parsed.day / cycleDays) * 360) % 360;
+
     // ── 5. Structured numeric dates (month/day/year, day/month/year) ──
     // Try to extract a day-of-month component and map through the cycle
     const datePatterns = [
@@ -340,7 +344,7 @@ export function computeLunarAngleFromDate(dateDisplay) {
         const m = text.match(pattern);
         if (m) {
             // For month/day/year, day is group 2; for "Month X, Day Y" it's group 2
-            const dayOfMonth = parseInt(m[2], 10);
+            const dayOfMonth = parseInt(pattern === datePatterns[0] && getSetting('dateFormatDMY') === true ? m[1] : m[2], 10);
             if (dayOfMonth >= 1 && dayOfMonth <= 31) {
                 return ((dayOfMonth / cycleDays) * 360) % 360;
             }
@@ -419,11 +423,8 @@ export function getComputedSeason(chatId) {
  * @returns {Array<{id: string, name: string, cycleDays: number, enabled: boolean}>}
  */
 export function getConfiguredMoons(chatId = getChatId()) {
-    const config = getMoonConfig(chatId);
-    if (config.enableMoons === false) return [];
-    const moons = Array.isArray(config.moons) ? config.moons : [];
-    if (moons.length > 0) return moons.filter(m => m.enabled !== false);
-    return [{ id: 'primary', name: 'The Moon', cycleDays: config.moonCycleDays || 29.53058867, enabled: true }];
+    const {primary, extras} = enabledMoonSlots(getMoonConfig(chatId));
+    return [...(primary ? [primary] : []), ...extras];
 }
 
 /**
@@ -442,27 +443,28 @@ export function getConfiguredMoons(chatId = getChatId()) {
  * @param {number} daysDelta
  * @param {object|null} phenBase - Base phenomena options (season/weather); per-moon cycleDays is applied here
  */
-export async function refreshExtraMoons(chatId, daysDelta = 0, phenBase = null) {
+export async function refreshExtraMoons(chatId, daysDelta = 0, phenBase = null, { validate = null, fillOnly = false } = {}) {
     try {
-        const moons = getConfiguredMoons(chatId);
-        const extrasCfg = moons.slice(1);
+        const config = getMoonConfig(chatId);
+        const {extras:extrasCfg} = enabledMoonSlots(config);
         const stored = getExtraMoons(chatId);
-        if (extrasCfg.length === 0) {
-            // Config shrank back to one (or zero) moons — clear stale extras
-            if (stored.length > 0) await saveExtraMoons(chatId, []);
-            return;
-        }
+        const configuredIds = new Set((config.moons || []).filter(m=>m.id!=='primary').map(m=>m.id));
+        const activeIds = new Set(extrasCfg.map(m=>m.id));
+        // Keep disabled moons' history without advancing or projecting it.
+        // Re-enabling reseeds from the current day rather than stale chronology.
+        const dormant = stored.filter(m=>configuredIds.has(m.id)&&!activeIds.has(m.id)).map(m=>({...m,inactive:true}));
         const day = getCurrentDay(chatId);
         const dayCount = (day && typeof day.dayCount === 'number') ? day.dayCount : 0;
-        const out = [];
+        const out = [...dormant];
         for (let i = 0; i < extrasCfg.length; i++) {
             const cfg = extrasCfg[i];
             const id = cfg.id || `moon_idx_${i + 1}`;
             const cycle = (Number(cfg.cycleDays) > 0) ? Number(cfg.cycleDays) : 29.53058867;
             const degPerDay = 360 / cycle;
             const prev = stored.find(x => x && x.id === id);
+            if (fillOnly && !prev?.inactive && prev?.phases?.length === 7 && Number(prev.cycleDays)===cycle) { out.push({...prev,name:cfg.name || 'Moon'}); continue; }
             let angle;
-            if (prev && Number.isFinite(prev.angle)) {
+            if (prev && !prev.inactive && Number.isFinite(prev.angle)) {
                 angle = ((prev.angle + (daysDelta || 0) * degPerDay) % 360 + 360) % 360;
             } else {
                 angle = ((dayCount * degPerDay) % 360 + 360) % 360;
@@ -471,9 +473,11 @@ export async function refreshExtraMoons(chatId, daysDelta = 0, phenBase = null) 
             const phases = generateMoonPhases(angle, 7, 0, phen, cycle);
             out.push({ id, name: cfg.name || 'Moon', cycleDays: cycle, angle, phases });
         }
-        await saveExtraMoons(chatId, out);
+        if(!fillOnly||JSON.stringify(out)!==JSON.stringify(stored))await saveExtraMoons(chatId, out, validate);
+        return true;
     } catch (err) {
         console.warn('[NWST DayAdvancement] Extra-moon refresh failed (primary moon unaffected):', err);
+        return false;
     }
 }
 
@@ -740,13 +744,17 @@ export async function setMoonPhaseAnchor(chatId, phaseName) {
     if (!chatId || !phaseName) return false;
 
     const angle = getPhaseAngle(phaseName);
+    const primary=enabledMoonSlots(getMoonConfig(chatId)).primary;
+    if (!primary) {
+        nwstToast('The primary moon is disabled. Enable it to set its phase.', 'warning');
+        return false;
+    }
     await setLunarAngle(chatId, angle);
 
     // Compute phenomena in context of the active calendar and forecast.
     const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
     const phenOptions = buildMoonPhenomenaOptions(chatId, null, { cycleDays });
-    const newMoonPhases = generateMoonPhases(angle, 7, 0, phenOptions);
-    await replaceMoonPhases(chatId, newMoonPhases);
+    if (primary) await replaceMoonPhases(chatId, generateMoonPhases(angle, 7, 0, phenOptions));
     // Recompute extra moons' strips from their stored angles (no advance)
     await refreshExtraMoons(chatId, 0, phenOptions);
 
@@ -788,18 +796,19 @@ export async function regenerateMoonPhasesFromDate(chatId, dateText) {
 
     // Compute angle from date text
     const angle = computeLunarAngleFromDate(text);
-    await setLunarAngle(chatId, angle);
+    const primary=enabledMoonSlots(getMoonConfig(chatId)).primary;
+    if (primary) await setLunarAngle(chatId, angle);
 
     // Generate new phases from this position using calendar-aware phenomena.
     const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
     const phenOptions = buildMoonPhenomenaOptions(chatId, null, { cycleDays });
-    const newMoonPhases = generateMoonPhases(angle, 7, 0, phenOptions);
-    await replaceMoonPhases(chatId, newMoonPhases);
+    if (primary) await replaceMoonPhases(chatId, generateMoonPhases(angle, 7, 0, phenOptions));
     // Recompute extra moons' strips from their stored angles (no advance)
     await refreshExtraMoons(chatId, 0, phenOptions);
 
     const phaseName = getMoonPhaseForAngle(angle).phaseName;
-    nwstToast(`Moon phases regenerated from "${text}". Anchored as "${phaseName}" (${angle.toFixed(1)}°).`, 'success');
+    if (primary) nwstToast(`Moon phases regenerated from "${text}". Anchored as "${phaseName}" (${angle.toFixed(1)}°).`, 'success');
+    else nwstToast('Enabled extra moon phases refreshed; primary moon remains disabled.', 'info');
 
     return true;
 }
@@ -956,13 +965,38 @@ IMPORTANT: Do NOT change the date. Regenerate ONLY the weather forecast. Write w
  * @param {'all'|'forecast'|'moonPhases'} mode - What to regenerate
  * @returns {Promise<boolean>} True on success
  */
-export async function regenerateForecast(mode = 'all') {
+function currentForecastWeekday(day, config) {
+    const fromDisplay=weekdayIndexFromDisplay(day?.dateDisplay||'',config);
+    if (Number.isInteger(fromDisplay)) return fromDisplay;
+    const parsed=parseCurrentCalendarDate(day?.dateDisplay||'',day?.dateSub||'',config,getSetting('dateFormatDMY')===true);
+    if(!parsed) return null;
+    if (!config.enabled || config.calendarSystem==='gregorian') return gregorianWeekdayIndex(parsed.year,parsed.month,parsed.day);
+    return weekdayIndexForDayCount(dayOfYearFor(parsed,config),config);
+}
+
+function isCompleteInitializationForecast(entries) {
+    const numeric=value=>(typeof value==='number'||(typeof value==='string'&&value.trim()!==''))&&Number.isFinite(Number(value));
+    return Array.isArray(entries)&&entries.length===7&&entries.every(entry=>entry&&
+        typeof entry.description==='string'&&entry.description.trim()&&typeof entry.icon==='string'&&entry.icon.trim()&&
+        ['highF','lowF','highC','lowC','precipChance'].every(key=>numeric(entry[key]))&&
+        Number(entry.precipChance)>=0&&Number(entry.precipChance)<=100&&Number(entry.highF)>=Number(entry.lowF)&&Number(entry.highC)>=Number(entry.lowC));
+}
+
+export async function regenerateForecast(mode = 'all', options = {}) {
     const chatId = getChatId();
     if (!chatId) {
         nwstToast('No active chat detected.', 'error');
         return false;
     }
 
+    const scope = captureChatScope(), epoch = getStoryOperationEpoch(chatId);
+    const initializing = options.initialization === true;
+    const report = initializing ? options.report : null;
+    if (report) { report.forecast = 'deferred'; report.moons = 'deferred'; }
+    const base = () => { const {lunarAngle,...day}=getCurrentDay(chatId)||{}; return JSON.stringify([getSetting('dateFormatDMY')===true,day,getSettingContext(chatId),getCalendarConfig(chatId),getSeasonConfig(chatId),getMoonConfig(chatId),getMoonPhenomenonOverrides(chatId)]); };
+    const baseline = initializing ? base() : null;
+    const valid = () => !initializing || (isChatScopeActive(scope) && getStoryOperationEpoch(chatId)===epoch && options.validateContext?.()===true && base()===baseline);
+    if (!valid()) return false;
     showLoading(true);
 
     try {
@@ -972,24 +1006,30 @@ export async function regenerateForecast(mode = 'all') {
         const currentMoonPhases = getMoonPhases(chatId);
 
         // ── Moon phases are ALWAYS calculated programmatically ──────────
-        if (mode === 'moonPhases' || mode === 'all') {
+        const moonRequested = mode === 'moonPhases' || mode === 'all';
+        const {primary,extras:enabledExtras} = enabledMoonSlots(getMoonConfig(chatId));
+        let moonOk=true;
+        if (moonRequested && primary) {
             let anchorAngle;
+            let exactHistorical=false;
+            const keepPrimary=initializing && options.fillOnly && currentMoonPhases?.length===7;
 
             // PRIORITY 1: Compute angle from the date display text (semantic parsing)
             // This is the "Regen from date" fix — reads "Seventh Day of the Waxing Moon"
             // or "11/7/1125" and computes a meaningful angle instead of defaulting to 0 (New Moon).
             if (currentDay?.dateDisplay) {
-                anchorAngle = computeLunarAngleFromDate(currentDay.dateDisplay);
+                anchorAngle = computeLunarAngleFromDate(currentDay.dateDisplay,currentDay.dateSub,chatId);
             }
 
             // PRIORITY 2: If date parsing returned 0 (no phase clues found),
             // fall back to the stored lunar angle
-            if (anchorAngle === 0 || anchorAngle === undefined) {
+            if(initializing && options.fillOnly && getLunarAngle(chatId)!==0){anchorAngle=getLunarAngle(chatId);exactHistorical=false;}
+            if (!exactHistorical && (anchorAngle === 0 || anchorAngle === undefined)) {
                 anchorAngle = getLunarAngle(chatId);
             }
 
             // PRIORITY 3: If stored angle is 0, try migrating from existing phase names
-            if (anchorAngle === 0 && currentMoonPhases && currentMoonPhases.length > 0) {
+            if (!exactHistorical && anchorAngle === 0 && currentMoonPhases && currentMoonPhases.length > 0) {
                 const computedAngle = getPhaseAngle(currentMoonPhases[0].phaseName);
                 if (computedAngle !== 0) {
                     anchorAngle = computedAngle;
@@ -998,18 +1038,36 @@ export async function regenerateForecast(mode = 'all') {
 
             // Normalize and store the computed angle
             anchorAngle = ((anchorAngle % 360) + 360) % 360;
-            await setLunarAngle(chatId, anchorAngle);
+            if (!valid()) return false;
+            if (!keepPrimary) await setLunarAngle(chatId, anchorAngle, initializing ? valid : null);
 
             const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
             const phenOptions = buildMoonPhenomenaOptions(chatId, currentDay, { cycleDays });
             const newMoonPhases = generateMoonPhases(anchorAngle, 7, 0, phenOptions);
-            await replaceMoonPhases(chatId, newMoonPhases);
-            // Recompute extra moons' strips from their stored angles (no advance)
-            await refreshExtraMoons(chatId, 0, phenOptions);
+            if (!valid()) return false;
+            if (!keepPrimary) await replaceMoonPhases(chatId, newMoonPhases, initializing ? valid : null);
+        }
+        if (moonRequested) {
+            // Extra moon ownership is independent of the primary enabled flag.
+            if (!valid()) return false;
+            const extras=await refreshExtraMoons(chatId, 0, buildMoonPhenomenaOptions(chatId,currentDay), {validate:initializing?valid:null,fillOnly:initializing&&options.fillOnly});
+            if(extras===false)moonOk=false;
         }
 
+        if (report) report.moons = !moonRequested ? 'not requested' : !moonOk ? 'deferred' : !primary && !enabledExtras.length ? 'disabled' : 'enabled phases ready';
+
         // ── Weather forecast is LLM-generated ──────────────────────────
-        if (mode === 'forecast' || mode === 'all') {
+        const forecastRequested=(mode === 'forecast' || mode === 'all') && !(initializing && options.fillOnly && isCompleteInitializationForecast(currentForecast));
+        if (!forecastRequested && initializing && options.dateResolved && mode==='all' && isCompleteInitializationForecast(currentForecast)) {
+            const cfg=getCalendarConfig(chatId);
+            const weekday=currentForecastWeekday(currentDay,cfg);
+            if (Number.isInteger(weekday)) {
+                if (!valid()) return false;
+                await replaceForecast(chatId,applyForecastLabelsFromWeekday(currentForecast,weekday,cfg),valid);
+            }
+        }
+        if (forecastRequested) {
+            if (!valid()) return false;
             const profile = resolveProfile('dayAdvancementLLM');
             if (!profile) {
                 throw new Error('No Day Advancement LLM connection profile configured. Set one in Settings.');
@@ -1024,7 +1082,11 @@ export async function regenerateForecast(mode = 'all') {
             const weatherConstraint = getSevereWeatherConstraint(chatId, currentDay?.elapsedStoryDays || 0);
             const userPrompt = buildForecastOnlyPrompt(currentDay, settingContext, currentForecast, computedSeason, weatherConstraint, weatherProfileContext);
 
-            const response = await callLLM(profile, systemPrompt, userPrompt);
+            const scanInputs=()=>JSON.stringify([getCurrentDay(chatId),getForecast(chatId),getWeatherProfileForecastContext(chatId),getSevereWeatherConstraint(chatId,currentDay?.elapsedStoryDays||0)]);
+            const scanBaseline=initializing?scanInputs():null;
+            const forecastValid=()=>valid()&&(!initializing||scanInputs()===scanBaseline);
+            const response = await callLLM(profile, systemPrompt, userPrompt, initializing?forecastValid:null);
+            if (!forecastValid()) return false;
             if (getChatId() !== chatId) {
                 dlog('[NWST DayAdvancement] Discarded stale forecast result because the active chat changed.');
                 return false;
@@ -1034,20 +1096,25 @@ export async function regenerateForecast(mode = 'all') {
             }
 
             let forecast = parseForecastOnlyField(response, 'forecast');
-            if (!forecast || forecast.length === 0) {
+            if (!forecast || forecast.length === 0 || (initializing && !isCompleteInitializationForecast(forecast))) {
                 throw new Error('Failed to parse weather forecast from LLM response.');
             }
             // If the current LLM-written date exposes one of the configured
             // weekdays, keep regenerated forecast labels on that same custom
             // weekday cycle. This is independent of Starting Date setup.
             const calCfgFc = getCalendarConfig(chatId);
-            const currentWeekdayIndex = weekdayIndexFromDisplay(currentDay?.dateDisplay || '', calCfgFc);
+            const currentWeekdayIndex = currentForecastWeekday(currentDay, calCfgFc);
             if (Number.isInteger(currentWeekdayIndex)) {
                 forecast = applyForecastLabelsFromWeekday(forecast, currentWeekdayIndex, calCfgFc);
-            }
-            await replaceForecast(chatId, forecast);
+            } else if(initializing) forecast=forecast.map((entry,i)=>({...entry,label:i===0?'Today':'Day '+(i+1)}));
+            if(initializing) forecast=forecast.map(entry=>({...entry,...Object.fromEntries(['highF','lowF','highC','lowC','precipChance'].map(key=>[key,Number(entry[key])]))}));
+            await replaceForecast(chatId, forecast, initializing ? forecastValid : null);
+            if (report) report.forecast = 'generated';
         }
 
+        if (report && !forecastRequested) report.forecast = mode === 'moonPhases' ? 'not requested' : 'existing forecast retained';
+        if (!valid() || !moonOk) return false;
+        if(initializing){if(typeof window?.nwstRefreshTabs==='function')window.nwstRefreshTabs('home');return true;}
         // ── Feedback ───────────────────────────────────────────────────
         if (mode === 'forecast') {
             nwstToast('Weather forecast regenerated.', 'success');
@@ -1109,6 +1176,9 @@ export async function advanceToNextDay() {
         nwstToast(`${storyLock.active?.kind || 'Another timeline operation'} is already running for this chat.`, 'warning');
         return false;
     }
+    const rumorBoundaryScope = captureChatScope();
+    const rumorBoundaryEpoch = getStoryOperationEpoch(chatId);
+    let rumorBoundaryCommitted = false;
     dayAdvanceInFlight.add(chatId);
 
     // Show loading indicators
@@ -1126,7 +1196,7 @@ export async function advanceToNextDay() {
         // before the calendar/event horizon moves.
         let boundaryContinuityFresh = true;
         try {
-            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.3.88');
+            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.3.92');
             const flush = await flushPendingNarrativeBeforeTimelineBoundary();
             boundaryContinuityFresh = flush.ok || flush.remaining === 0;
             if (flush.processed > 0) {
@@ -1181,7 +1251,7 @@ export async function advanceToNextDay() {
             dayCount: nextDayCount,
         });
         const preparedProfile = preparedWeather?.state?.profiles?.find(p => p.id === preparedWeather.state.activeProfileId) || null;
-        const weatherConstraint = preparedWeather?.system
+        const weatherConstraint = preparedWeather?.state?.affectForecast && preparedWeather?.system
             ? formatSystemConstraint(preparedWeather.system, newElapsedStoryDays, preparedProfile)
             : '';
 
@@ -1192,7 +1262,7 @@ export async function advanceToNextDay() {
         // 4. Call the Day Advancement LLM
         const systemPrompt = detDate ? DAY_ADVANCEMENT_DETERMINISTIC_SYSTEM_PROMPT : DAY_ADVANCEMENT_SYSTEM_PROMPT;
         const response = await callLLM(profile, systemPrompt, userPrompt);
-        if (getChatId() !== chatId) {
+        if (!isChatScopeActive(rumorBoundaryScope)) {
             dlog('[NWST DayAdvancement] Discarded stale day-advancement result because the active chat changed.');
             return false;
         }
@@ -1253,6 +1323,9 @@ export async function advanceToNextDay() {
         // ★ PRESERVE EXISTING FORECAST if LLM returned empty/invalid
         if (result.forecast && result.forecast.length > 0) {
             await replaceForecast(chatId, result.forecast);
+            if (preparedWeather?.state?.affectForecast && ['active', 'recovery'].includes(preparedWeather.status) && result.forecast[0]?.description) {
+                await updateCurrentDay(chatId, { weatherToday: result.forecast[0].description });
+            }
         } else {
             console.warn('[NWST DayAdvancement] LLM returned empty/invalid forecast — preserving existing forecast');
             // keep existing forecast (snapshot already saved above)
@@ -1263,6 +1336,7 @@ export async function advanceToNextDay() {
         //    then generate the new 7-day view from that position.
         //    CRITICAL: Phenomena are NOW stored in the phase data (not computed at display time),
         //    so they persist across day advancements instead of being randomly reassigned.
+        const primaryEnabled = !!enabledMoonSlots(getMoonConfig(chatId)).primary;
         const currentAngle = getLunarAngle(chatId);
         const newAngle = (currentAngle + getDegreesPerDay(chatId)) % 360;
 
@@ -1281,66 +1355,68 @@ export async function advanceToNextDay() {
             forecast: effectiveForecast
         });
 
-        // ★ MIGRATION: backfill old entries without phenomenon arrays and
-        // normalize deprecated labels before carry-forward.
-        if (oldMoonPhases && oldMoonPhases.length > 0) {
-            const regeneratedOld = generateMoonPhases(currentAngle, oldMoonPhases.length, 0, {
-                ...phenOptions,
-                baseCalendarDate: parseCurrentCalendarDate(
-                    currentDay.dateDisplay || '',
-                    currentDay.dateSub || '',
-                    getCalendarConfig(chatId),
-                    getSetting('dateFormatDMY') === true
-                ),
-                forecast: currentForecast
-            });
-            oldMoonPhases.forEach((phase, idx) => {
-                if (!Array.isArray(phase.phenomena)) {
-                    const regenerated = regeneratedOld[idx] || {};
-                    phase.phenomena = regenerated.phenomena || [];
-                    if (Array.isArray(regenerated.manualPhenomena)) phase.manualPhenomena = [...regenerated.manualPhenomena];
-                    if (regenerated.phenomenaDetails && typeof regenerated.phenomenaDetails === 'object') {
-                        phase.phenomenaDetails = { ...regenerated.phenomenaDetails };
+        if (primaryEnabled) {
+            // ★ MIGRATION: backfill old entries without phenomenon arrays and
+            // normalize deprecated labels before carry-forward.
+            if (oldMoonPhases && oldMoonPhases.length > 0) {
+                const regeneratedOld = generateMoonPhases(currentAngle, oldMoonPhases.length, 0, {
+                    ...phenOptions,
+                    baseCalendarDate: parseCurrentCalendarDate(
+                        currentDay.dateDisplay || '',
+                        currentDay.dateSub || '',
+                        getCalendarConfig(chatId),
+                        getSetting('dateFormatDMY') === true
+                    ),
+                    forecast: currentForecast
+                });
+                oldMoonPhases.forEach((phase, idx) => {
+                    if (!Array.isArray(phase.phenomena)) {
+                        const regenerated = regeneratedOld[idx] || {};
+                        phase.phenomena = regenerated.phenomena || [];
+                        if (Array.isArray(regenerated.manualPhenomena)) phase.manualPhenomena = [...regenerated.manualPhenomena];
+                        if (regenerated.phenomenaDetails && typeof regenerated.phenomenaDetails === 'object') {
+                            phase.phenomenaDetails = { ...regenerated.phenomenaDetails };
+                        }
+                    } else {
+                        const manualLabels = Array.isArray(phase.manualPhenomena) ? phase.manualPhenomena : [];
+                        phase.phenomena = normalizeMoonPhenomena(phase.phenomena, {
+                            allowStandaloneBloodMoon: manualLabels.includes('🌕 Blood Moon')
+                        });
                     }
-                } else {
-                    const manualLabels = Array.isArray(phase.manualPhenomena) ? phase.manualPhenomena : [];
-                    phase.phenomena = normalizeMoonPhenomena(phase.phenomena, {
-                        allowStandaloneBloodMoon: manualLabels.includes('🌕 Blood Moon')
-                    });
-                }
-            });
-        }
+                });
+            }
 
-        const newMoonPhases = generateMoonPhases(newAngle, 7, 0, phenOptions);
+            const newMoonPhases = generateMoonPhases(newAngle, 7, 0, phenOptions);
 
-        // Carry forward phenomena for overlapping days:
-        //   new Today (idx 0) ← old Day 2 (idx 1) phenomena
-        //   new Day 2  (idx 1) ← old Day 3 (idx 2) phenomena
-        //   ...
-        //   new Day 6  (idx 5) ← old Day 7 (idx 6) phenomena
-        //   new Day 7  (idx 6) — NO overlap, keeps freshly computed phenomena
-        if (oldMoonPhases && oldMoonPhases.length >= 2) {
-            const carryCount = Math.min(6, oldMoonPhases.length - 1);
-            for (let i = 0; i < carryCount; i++) {
-                const oldPhase = oldMoonPhases[i + 1];
-                const newPhase = newMoonPhases[i];
-                if (oldPhase && newPhase && oldPhase.phenomena && Array.isArray(oldPhase.phenomena)) {
-                    // Preserve normalized stored phenomena so rare events stay
-                    // stable while removed/renamed legacy labels do not linger.
-                    const manualLabels = Array.isArray(oldPhase.manualPhenomena) ? oldPhase.manualPhenomena : [];
-                    newPhase.phenomena = normalizeMoonPhenomena(oldPhase.phenomena, {
-                        allowStandaloneBloodMoon: manualLabels.includes('🌕 Blood Moon')
-                    });
-                    if (manualLabels.length > 0) newPhase.manualPhenomena = [...manualLabels];
-                    if (oldPhase.phenomenaDetails && typeof oldPhase.phenomenaDetails === 'object') {
-                        newPhase.phenomenaDetails = { ...oldPhase.phenomenaDetails };
+            // Carry forward phenomena for overlapping days:
+            //   new Today (idx 0) ← old Day 2 (idx 1) phenomena
+            //   new Day 2  (idx 1) ← old Day 3 (idx 2) phenomena
+            //   ...
+            //   new Day 6  (idx 5) ← old Day 7 (idx 6) phenomena
+            //   new Day 7  (idx 6) — NO overlap, keeps freshly computed phenomena
+            if (oldMoonPhases && oldMoonPhases.length >= 2) {
+                const carryCount = Math.min(6, oldMoonPhases.length - 1);
+                for (let i = 0; i < carryCount; i++) {
+                    const oldPhase = oldMoonPhases[i + 1];
+                    const newPhase = newMoonPhases[i];
+                    if (oldPhase && newPhase && oldPhase.phenomena && Array.isArray(oldPhase.phenomena)) {
+                        // Preserve normalized stored phenomena so rare events stay
+                        // stable while removed/renamed legacy labels do not linger.
+                        const manualLabels = Array.isArray(oldPhase.manualPhenomena) ? oldPhase.manualPhenomena : [];
+                        newPhase.phenomena = normalizeMoonPhenomena(oldPhase.phenomena, {
+                            allowStandaloneBloodMoon: manualLabels.includes('🌕 Blood Moon')
+                        });
+                        if (manualLabels.length > 0) newPhase.manualPhenomena = [...manualLabels];
+                        if (oldPhase.phenomenaDetails && typeof oldPhase.phenomenaDetails === 'object') {
+                            newPhase.phenomenaDetails = { ...oldPhase.phenomenaDetails };
+                        }
                     }
                 }
             }
-        }
 
-        await replaceMoonPhases(chatId, newMoonPhases);
-        await setLunarAngle(chatId, newAngle);
+            await replaceMoonPhases(chatId, newMoonPhases);
+            await setLunarAngle(chatId, newAngle);
+        }
 
         // Every additional configured moon advances by one day of its OWN cycle
         await refreshExtraMoons(chatId, 1, phenOptions);
@@ -1418,7 +1494,7 @@ export async function advanceToNextDay() {
         //      state and event lifecycle are committed, but before event top-up
         //      consults private NPC agency for new candidate developments.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.88');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.92');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST DayAdvancement] Hidden Intentions reconciliation failed (non-fatal):', intentErr);
@@ -1440,20 +1516,23 @@ export async function advanceToNextDay() {
 
         nwstToast('Day advanced successfully.', 'success');
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events');
+        rumorBoundaryCommitted = true;
         return true;
 
     } catch (err) {
         console.error('[NWST DayAdvancement] Failed:', err);
 
+        // Ambiguous native ART boundary/marker writes must reconcile on reopen.
+        if(err?.code==='NWST_PERSISTENCE_UNCERTAIN'){nwstToast('Day advancement save is uncertain. Reopen the chat before retrying.','error');return false;}
         let rolledBack = false;
-        if (mutationStarted && boundarySnapshotKey && getChatId() === chatId) {
+        if (mutationStarted && boundarySnapshotKey && isChatScopeActive(rumorBoundaryScope)) {
             try {
                 rolledBack = await restorePreviousDay(boundarySnapshotKey, { silent: true, allowDuringForeground: true });
                 if (rolledBack) await deleteSnapshot(chatId, boundarySnapshotKey);
             } catch (rollbackErr) {
                 console.error('[NWST DayAdvancement] Rollback after failed advance also failed:', rollbackErr);
             }
-        } else if (boundarySnapshotKey && getChatId() === chatId) {
+        } else if (boundarySnapshotKey && isChatScopeActive(rumorBoundaryScope)) {
             // Snapshot creation succeeded but no mutation began. Remove the
             // unused checkpoint so Previous Day remains semantically truthful.
             try { await deleteSnapshot(chatId, boundarySnapshotKey); } catch (_) { /* non-fatal cleanup */ }
@@ -1466,6 +1545,14 @@ export async function advanceToNextDay() {
     } finally {
         dayAdvanceInFlight.delete(chatId);
         releaseStoryOperation(chatId, 'Day Advancement');
+        // Maintenance is non-fatal and never delays the completed boundary.
+        if (rumorBoundaryCommitted && rumorBoundaryScope) {
+            void Promise.resolve().then(() => {
+                if (getSetting('enabled') && !getSetting('scanPaused'))
+                    return import('./rumorMaintenance.js').then(({runRumorMaintenance}) =>
+                        runRumorMaintenance(chatId, {scope:rumorBoundaryScope, expectedEpoch:rumorBoundaryEpoch}));
+            }).catch(() => undefined);
+        }
         showLoading(false);
     }
 }
@@ -1523,6 +1610,9 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
     if (snapshotKey) {
         const snapshots = getSnapshots(chatId);
         snapshot = snapshots[snapshotKey];
+        if(snapshot?.initializationLandmark||String(snapshotKey).startsWith('batch_scan')||String(snapshotKey).startsWith('initial_scan')){
+            nwstToast('Initialization landmarks are not previous-day snapshots.','warning');return false;
+        }
         if (!snapshot) {
             nwstToast(`Snapshot "${snapshotKey}" not found.`, 'error');
             return false;
@@ -1535,11 +1625,18 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         }
     }
 
+    const rewindScope = captureChatScope();
+    if (!rewindScope || rewindScope.chatId !== String(chatId)) return false;
+    const rewindLock = !activeStoryOperation;
+    if (rewindLock && !acquireStoryOperation(chatId, 'Previous Day').ok) return false;
     try {
         // Restore world state
         if (snapshot.worldStateSnapshot) {
             const wsModule = await import('../data/worldState.js');
-            await wsModule.saveWorldState(chatId, snapshot.worldStateSnapshot);
+            await wsModule.saveWorldState(chatId, snapshot.worldStateSnapshot,()=>isChatScopeActive(rewindScope),{state:snapshot.characterLibraryStateSnapshot,ambientRiskState:snapshot.ambientRiskStateSnapshot});
+        } else {
+            const {restoreStoredCharacterTimeline}=await import('../data/characterLibraryStorage.js');
+            await restoreStoredCharacterTimeline(chatId,snapshot.characterLibraryStateSnapshot,undefined,()=>isChatScopeActive(rewindScope),snapshot.ambientRiskStateSnapshot);
         }
 
         // Restore events
@@ -1557,7 +1654,7 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         // cadence/runtime bookkeeping from the abandoned future timeline and
         // mark the restored world for a fresh, dirty-gated reconciliation.
         try {
-            const { resetHiddenIntentionsState, saveHiddenIntentionsState } = await import('../data/hiddenIntentions.js');
+            const { resetHiddenIntentionsState, saveHiddenIntentionsState } = await import('../data/hiddenIntentions.js?v=1.3.92');
             await resetHiddenIntentionsState(chatId);
             await saveHiddenIntentionsState(chatId, {
                 worldDirty: true,
@@ -1591,7 +1688,7 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
                     profile.history = Array.isArray(saved.history) ? saved.history : [];
                 }
                 await saveWeatherProfilesState(chatId, weather);
-            } catch (e) { console.warn('[NWST DayAdvancement] Could not restore severe-weather simulation state:', e); }
+            } catch (e) { console.error('[NWST DayAdvancement] Could not restore severe-weather simulation state:', e); throw e; }
         } else if (snapshot.activeWeatherProfileId) {
             try {
                 const { setActiveWeatherProfile } = await import('../data/severeWeather.js');
@@ -1607,6 +1704,16 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         const { migrateTemporalState } = await import('../data/timeMigration.js');
         await migrateTemporalState(chatId);
 
+        // Restore timeline state independently of persistent user controls.
+        if (!isChatScopeActive(rewindScope)) throw new Error('Chat changed during rewind.');
+        const { chatDataExists } = await import('../data/storage.js');
+        if (!isChatScopeActive(rewindScope)) throw new Error('Chat changed during rewind.');
+        if (snapshot.rumorMillSnapshot?.rumors?.length || chatDataExists(chatId, 'rumorMill') || chatDataExists(chatId, 'rumorControls')) {
+            const { restoreRumorTimeline } = await import('../data/rumorMill.js');
+            await restoreRumorTimeline(chatId, snapshot.rumorMillSnapshot);
+            if (!snapshot.rumorMillSnapshot && !options.silent)
+                nwstToast('This older snapshot has no Rumor Mill history; the rumor timeline was reset.', 'info');
+        }
         if (!options.silent) nwstToast('Previous day restored from snapshot.', 'info');
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events');
         return true;
@@ -1614,6 +1721,8 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         console.error('[NWST DayAdvancement] Previous day restore failed:', err);
         if (!options.silent) nwstToast('Failed to restore previous day.', 'error');
         return false;
+    } finally {
+        if (rewindLock) releaseStoryOperation(chatId, 'Previous Day');
     }
 }
 
@@ -1769,7 +1878,7 @@ function parseForecastOnlyField(response, fieldName) {
 
 // ── LLM call ──────────────────────────────────────────────────────────────
 
-async function callLLM(profile, systemPrompt, userPrompt) {
+async function callLLM(profile, systemPrompt, userPrompt, validateBeforeSend = null) {
     // Build a minimal message array for the LLM call
     const messages = [
         { role: 'system', content: systemPrompt },
@@ -1780,7 +1889,7 @@ async function callLLM(profile, systemPrompt, userPrompt) {
     // This uses the connection-manager's dedicated profile-aware request service,
     // which applies all profile settings (endpoint, key, model, preset) without
     // modifying any global ST state.
-    const result = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
+    const result = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, ...(validateBeforeSend?{validateBeforeSend}:{}) });
 
     return result || '';
 }
@@ -1985,7 +2094,14 @@ async function saveDayBoundarySnapshot(chatId) {
     // persistence is a prerequisite for mutating a day boundary; do not swallow
     // a save failure and continue into an un-rewindable partial advancement.
     const rangeKey = `day_${Date.now()}`;
-    await saveSnapshot(chatId, rangeKey, worldState, events, notebook, { pendingDayAdvance: true });
+    let characterNarrativeCount;
+    try{
+        const {isNarrativeChatMessage}=await import('./detectedEventValidation.js');
+        const chat=SillyTavern.getContext().chat;
+        if(Array.isArray(chat))characterNarrativeCount=chat.filter(isNarrativeChatMessage).length;
+    }catch{}
+
+    await saveSnapshot(chatId, rangeKey, worldState, events, notebook, { pendingDayAdvance: true,characterNarrativeCount });
     dlog('[NWST DayAdvancement] Day boundary snapshot saved.');
     return rangeKey;
 }

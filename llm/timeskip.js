@@ -15,13 +15,13 @@
 // The user should be able to retry the skip cleanly from a known good state.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
 import { getSetting } from '../index.js';
 import {
     getWorldState, saveWorldState, getCurrentDay, replaceCurrentDay, updateCurrentDay,
     getForecast, replaceMoonPhases,
     getConditions, updateConditionContent, getSettingContext,
-    saveSnapshot, getSnapshots, commitTimeSkipSnapshot, getSeasonConfig, getCalendarConfig
+    saveSnapshot, getSnapshots, commitTimeSkipSnapshot, deleteSnapshot, getSeasonConfig, getCalendarConfig
 } from '../data/worldState.js';
 import { getAllEvents, saveAllEvents, addEvent, classifyScheduledEventTier } from '../data/events.js';
 import { getNotebook, saveNotebook } from '../data/notebook.js';
@@ -31,11 +31,13 @@ import { getLunarAngle, setLunarAngle, getDegreesPerDay, generateMoonPhases, get
 import { getEraPin } from '../data/worldState.js';
 import { advanceCurrentCalendarDate, parseCurrentCalendarDate, dayOfYearFor, daysBetweenCalendarDates, wrapDayCount, extractYearFromText, computeDeterministicDate, calendarMonthLayoutFor } from '../lib/calendarMath.js';
 import { dlog } from "../lib/debug.js";
-import { acquireStoryOperation, releaseStoryOperation } from '../lib/storyOperationLock.js';
+import { acquireStoryOperation, releaseStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+import { enabledMoonSlots } from '../lib/moonIdentity.js';
 import { getMoonConfig } from '../data/moons.js';
 import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js';
 import { completeEventParticipants } from './eventParticipants.js';
 import { filterForwardNovelEvents, isLikelyCurrentOccurrenceEvent } from './eventNovelty.js';
+import { captureRumorReader, recordText, protectReplacement, socialField } from './rumorReader.js';
 import { isNarrativeChatMessage } from './detectedEventValidation.js';
 import { getWeatherProfilesState, saveWeatherProfilesState, prepareSevereWeatherAdvance, commitPreparedWeather } from '../data/severeWeather.js';
 
@@ -179,6 +181,9 @@ export async function executeTimeSkip(skipDescription) {
         nwstToast(`${storyLock.active?.kind || 'Another timeline operation'} is already running for this chat.`, 'warning');
         return false;
     }
+    const rumorBoundaryScope = captureChatScope();
+    const rumorBoundaryEpoch = getStoryOperationEpoch(chatId);
+    let rumorBoundaryCommitted = false;
 
     // ── 1. Save pre-skip snapshot (ROLLBACK POINT) ──────────────
     nwstToast('Processing time skip — this may take a moment...', 'info');
@@ -187,6 +192,7 @@ export async function executeTimeSkip(skipDescription) {
     let preSkipSnapshot = null;
     let snapshotKey = null;
     let rollbackPointSaved = false;
+    let mutationStarted=false;
 
     try {
         preSkipSnapshot = {
@@ -200,8 +206,11 @@ export async function executeTimeSkip(skipDescription) {
         // write fails, no timeline mutation has begun and finally still clears
         // the foreground lock/loading state.
         snapshotKey = `pre_skip_${Date.now()}`;
-        await saveSnapshot(chatId, snapshotKey, preSkipSnapshot.worldState, preSkipSnapshot.events, preSkipSnapshot.notebook, { pendingTimeSkip: true });
+        let characterNarrativeCount;
+        try{const chat=SillyTavern.getContext().chat;if(Array.isArray(chat))characterNarrativeCount=chat.filter(isNarrativeChatMessage).length;}catch{}
+        await saveSnapshot(chatId, snapshotKey, preSkipSnapshot.worldState, preSkipSnapshot.events, preSkipSnapshot.notebook, { pendingTimeSkip: true,characterNarrativeCount });
         rollbackPointSaved = true;
+        if(!isChatScopeActive(rumorBoundaryScope))return false;
 
         // ── 2. Resolve Planning LLM profile ─────────────────────
         const profile = resolveProfile('planningLLM');
@@ -218,6 +227,7 @@ export async function executeTimeSkip(skipDescription) {
         const spiritualEnabled = enabledConditionKeys.includes('spiritual');
         const events = getAllEvents(chatId);
         const notebook = getNotebook(chatId);
+        if(JSON.stringify(getWorldState(chatId))!==JSON.stringify(preSkipSnapshot.worldState)||JSON.stringify(events)!==JSON.stringify(preSkipSnapshot.events)||JSON.stringify(notebook)!==JSON.stringify(preSkipSnapshot.notebook))throw new Error('Time Skip source records changed before request; retry.');
         const settingContext = getSettingContext(chatId);
 
         // Get visible chat context for the LLM
@@ -234,6 +244,7 @@ export async function executeTimeSkip(skipDescription) {
             : null;
 
         const eraPinForPrompt = !getCalendarConfig(chatId).enabled ? getEraPin(chatId) : '';
+        const reader=captureRumorReader(chatId);
         const userPrompt = buildTimeskipPrompt(
             skipDescription, currentDay, conditions, events,
             notebook, settingContext, chatContext, currentComputedSeason,
@@ -243,12 +254,12 @@ export async function executeTimeSkip(skipDescription) {
         // ── 4. Call Planning LLM via connection profile ────────
         const messages = [
             { role: 'system', content: buildTimeskipSystemPrompt(spiritualEnabled) },
-            { role: 'user', content: userPrompt }
+            { role: 'user', content: userPrompt+reader.prompt(userPrompt) }
         ];
 
         dlog('[NWST Timeskip] Calling Planning LLM with full context...');
         const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.BULK });
-        if (getChatId() !== chatId) {
+        if (!isChatScopeActive(rumorBoundaryScope)) {
             dlog('[NWST Timeskip] Discarded stale time-skip result because the active chat changed.');
             return false;
         }
@@ -268,6 +279,14 @@ export async function executeTimeSkip(skipDescription) {
         // separate duration counter. The calendar advances from the currently
         // displayed date using the chat's own Calendar Config — never from the
         // elapsed counter.
+        // Index-based notebook removals and event IDs belong to the exact
+        // input snapshot; recheck also inside the first native carrier.
+        const inputValid=()=>reader.validate()
+            &&JSON.stringify(getNotebook(chatId))===JSON.stringify(notebook)
+            &&JSON.stringify(getAllEvents(chatId))===JSON.stringify(events)
+            &&JSON.stringify(getCurrentDay(chatId))===JSON.stringify(currentDay)
+            &&JSON.stringify(getConditions(chatId))===JSON.stringify(conditions);
+        if(!inputValid())throw new Error('Time Skip source records changed; retry.');
         let appliedDaysSkipped = null;
         if (result.currentDay) {
             nwstToast('Current Day updated.', 'info');
@@ -336,7 +355,14 @@ export async function executeTimeSkip(skipDescription) {
                 if (parsedNew) newDayCount = dayOfYearFor(parsedNew, calCfg);
             }
 
-            const computedSeason = computeSeason(newDayCount, seasonConfig);
+            const newSolarDayCount = currentDay.solarDayCount;
+            let parsedForSeason = parseCurrentCalendarDate(
+                result.currentDay.dateDisplay || '', result.currentDay.dateSub || '', calCfg, dmy
+            );
+            const computedSeason = computeSeason(newDayCount, seasonConfig, newSolarDayCount, parsedForSeason, calCfg);
+            for(const field of ['weatherToday','flora','fauna','spiritualClimate','season']){
+                if(typeof result.currentDay[field]==='string')result.currentDay[field]=protectReplacement(reader,result.currentDay[field],preDay[field]||'');
+            }
             const finalSeason = computedSeason !== null ? computedSeason : (result.currentDay.season || preDay.season || '');
             const mergedCurrentDay = mergeTimeskipCurrentDay(preDay, result.currentDay, { spiritualEnabled });
             await replaceCurrentDay(chatId, {
@@ -344,7 +370,8 @@ export async function executeTimeSkip(skipDescription) {
                 season: finalSeason,
                 dayCount: newDayCount,
                 elapsedStoryDays: newElapsedStoryDays
-            });
+            },inputValid);
+            mutationStarted=true;
 
             if (Number.isInteger(appliedDaysSkipped)) {
                 dlog(`[NWST Timeskip] +${appliedDaysSkipped} story day(s) → dayCount ${newDayCount}, elapsedStoryDays ${newElapsedStoryDays}.`);
@@ -355,22 +382,23 @@ export async function executeTimeSkip(skipDescription) {
 
         // Apply event updates
         if (result.eventUpdates) {
-            await applyEventUpdates(chatId, result.eventUpdates);
+            await applyEventUpdates(chatId, result.eventUpdates,reader,events);
             nwstToast('Events updated.', 'info');
         }
 
         // Apply condition updates
         if (result.conditionUpdates) {
-            await applyConditionUpdates(chatId, result.conditionUpdates, new Set(enabledConditionKeys));
+            await applyConditionUpdates(chatId, result.conditionUpdates, new Set(enabledConditionKeys),reader,conditions);
             nwstToast('World conditions updated.', 'info');
         }
 
         // Apply notebook updates
         if (result.notebookUpdates) {
-            await applyNotebookUpdates(chatId, result.notebookUpdates);
+            await applyNotebookUpdates(chatId, result.notebookUpdates,reader,notebook);
             nwstToast('Notebook updated.', 'info');
         }
 
+        reader.report();
         // ── 6. Recalculate moon phases ───────────────────────────────
         // Priority 1: Use LLM-provided moonPhaseName (exact, no estimation)
         // Priority 2: Use computeLunarAngleFromDate on new dateDisplay
@@ -432,7 +460,8 @@ export async function executeTimeSkip(skipDescription) {
 
             // Normalize and store
             newAngle = ((newAngle % 360) + 360) % 360;
-            await setLunarAngle(chatId, newAngle);
+            const primaryEnabled=!!enabledMoonSlots(getMoonConfig(chatId)).primary;
+            if (primaryEnabled) await setLunarAngle(chatId, newAngle);
 
             // Extra moons advance by the best-known skip length: exact when
             // the deterministic engine ran, else estimated from date strings.
@@ -452,8 +481,7 @@ export async function executeTimeSkip(skipDescription) {
                     ? result.forecast
                     : getForecast(chatId)
             });
-            const newMoonPhases = generateMoonPhases(newAngle, 7, 0, phenOptions);
-            await replaceMoonPhases(chatId, newMoonPhases);
+            if (primaryEnabled) await replaceMoonPhases(chatId, generateMoonPhases(newAngle, 7, 0, phenOptions));
             await refreshExtraMoons(chatId, extraMoonDays, phenOptions);
 
             const phaseInfo = getMoonPhaseForAngle(newAngle);
@@ -469,31 +497,35 @@ export async function executeTimeSkip(skipDescription) {
         let landedPreparedWeather = null;
         try {
             const landed = getCurrentDay(chatId);
-            landedPreparedWeather = prepareSevereWeatherAdvance(chatId, {
-                targetElapsedDay: Number.isInteger(landed?.elapsedStoryDays) ? landed.elapsedStoryDays : 0,
-                season: landed?.season || '',
-                dayCount: landed?.dayCount || 1,
-            });
-            await commitPreparedWeather(chatId, landedPreparedWeather);
-            if (landedPreparedWeather?.toast) nwstToast(landedPreparedWeather.toast, landedPreparedWeather.system?.source === 'override' ? 'info' : 'warning');
+            if ((landed?.elapsedStoryDays || 0) > (preSkipSnapshot.worldState?.currentDay?.elapsedStoryDays || 0)) {
+                landedPreparedWeather = prepareSevereWeatherAdvance(chatId, {
+                    targetElapsedDay: Number.isInteger(landed?.elapsedStoryDays) ? landed.elapsedStoryDays : 0,
+                    season: landed?.season || '',
+                    dayCount: landed?.dayCount || 1,
+                });
+                await commitPreparedWeather(chatId, landedPreparedWeather);
+                if (landedPreparedWeather?.toast) nwstToast(landedPreparedWeather.toast, landedPreparedWeather.system?.source === 'override' ? 'info' : 'warning');
+            }
         } catch (weatherErr) {
-            console.warn('[NWST Timeskip] Severe-weather roll failed (non-fatal):', weatherErr);
+            console.error('[NWST Timeskip] Severe-weather update failed; rolling back the time skip:', weatherErr);
+            throw weatherErr;
         }
 
         // ── 8. Regenerate weather forecast ──────────────────────────
-        if (getChatId() !== chatId) {
+        if (!isChatScopeActive(rumorBoundaryScope)) {
             dlog('[NWST Timeskip] Active chat changed before forecast regeneration; abandoning stale time skip.');
             return false;
         }
         try {
             const { regenerateForecast } = await import('./dayAdvancement.js');
-            await regenerateForecast('forecast');
+            const forecastUpdated = await regenerateForecast('forecast');
+            if (!forecastUpdated) throw new Error('Landing-day forecast regeneration did not complete.');
             // Time Skip chooses the landing date before Severe Weather can roll.
             // If the landed system is active/recovering today, synchronize the
             // Current Day weather from the newly constrained Day-1 forecast so
             // the Home journal cannot contradict the simulator until the next
             // atmospheric synthesis pass.
-            if (['active', 'recovery'].includes(landedPreparedWeather?.status)) {
+            if (landedPreparedWeather?.state?.affectForecast && ['active', 'recovery'].includes(landedPreparedWeather?.status)) {
                 const todayForecast = getForecast(chatId)?.[0];
                 if (todayForecast?.description) {
                     await updateCurrentDay(chatId, { weatherToday: todayForecast.description });
@@ -521,7 +553,7 @@ export async function executeTimeSkip(skipDescription) {
         // persistent NPC agency. Run only after the landing world's objective
         // state, events, Notebook, weather, and date are committed.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.88');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.92');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST Timeskip] Hidden Intentions reconciliation failed (non-fatal):', intentErr);
@@ -533,27 +565,31 @@ export async function executeTimeSkip(skipDescription) {
         await commitTimeSkipSnapshot(chatId, snapshotKey);
         nwstToast('Time skip complete.', 'success');
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook');
+        rumorBoundaryCommitted = true;
         return true;
 
     } catch (err) {
         // ── FAILURE RECOVERY: Roll back to pre-skip snapshot ────
         console.error('[NWST Timeskip] FAILED — rolling back:', err);
-        if (getChatId() !== chatId) {
+        if (!isChatScopeActive(rumorBoundaryScope)) {
             dlog('[NWST Timeskip] Active chat changed; abandoning stale time skip without rollback or UI changes.');
             return false;
         }
 
+        if(err?.code==='NWST_PERSISTENCE_UNCERTAIN'){nwstToast('Time skip save is uncertain. Reopen the chat before retrying.','error');return false;}
         if (!rollbackPointSaved) {
             nwstToast(`Time skip failed before any story state changed: ${err.message}`, 'error');
             return false;
         }
 
         try {
-            await saveWorldState(chatId, preSkipSnapshot.worldState);
+            if(!mutationStarted && err.code!=='NWST_PERSISTENCE_UNCERTAIN'){await deleteSnapshot(chatId,snapshotKey);nwstToast('Time skip cancelled before updating story state.','warning');return false;}
+            await saveWorldState(chatId, preSkipSnapshot.worldState,()=>isChatScopeActive(rumorBoundaryScope),
+                {state:getSnapshots(chatId)[snapshotKey]?.characterLibraryStateSnapshot,ambientRiskState:getSnapshots(chatId)[snapshotKey]?.ambientRiskStateSnapshot});
             await saveAllEvents(chatId, preSkipSnapshot.events);
             await saveNotebook(chatId, preSkipSnapshot.notebook);
             await saveWeatherProfilesState(chatId, preSkipSnapshot.weatherProfiles);
-            await commitTimeSkipSnapshot(chatId, snapshotKey);
+            await commitTimeSkipSnapshot(chatId, snapshotKey,{rollback:true});
             nwstToast(`Time skip failed: ${err.message}. State rolled back.`, 'error');
             if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook');
         } catch (rollbackErr) {
@@ -565,6 +601,14 @@ export async function executeTimeSkip(skipDescription) {
 
     } finally {
         releaseStoryOperation(chatId, 'Time Skip');
+        // Maintenance is non-fatal and never delays the completed boundary.
+        if (rumorBoundaryCommitted && rumorBoundaryScope) {
+            void Promise.resolve().then(() => {
+                if (getSetting('enabled') && !getSetting('scanPaused'))
+                    return import('./rumorMaintenance.js').then(({runRumorMaintenance}) =>
+                        runRumorMaintenance(chatId, {scope:rumorBoundaryScope, expectedEpoch:rumorBoundaryEpoch}));
+            }).catch(() => undefined);
+        }
         showTimeskipLoading(false);
     }
 }
@@ -589,7 +633,7 @@ export async function recoverInterruptedTimeSkip(chatId = getChatId()) {
     const { restorePreviousDay } = await import('./dayAdvancement.js');
     const restored = await restorePreviousDay(snapshotKey, { silent: true });
     if (!restored) return false;
-    await commitTimeSkipSnapshot(chatId, snapshotKey);
+    await commitTimeSkipSnapshot(chatId, snapshotKey,{rollback:true});
     nwstToast('Recovered the pre-skip state from an interrupted Time Skip.', 'warning');
     return true;
 }
@@ -799,8 +843,10 @@ export function mergeTimeskipCurrentDay(preDay = {}, modelDay = {}, options = {}
 
 // ── Apply helpers ─────────────────────────────────────────────────────────
 
-async function applyEventUpdates(chatId, updates) {
+async function applyEventUpdates(chatId, updates, reader = captureRumorReader(chatId), expectedEvents = null) {
+    reader.assert();
     const events = getAllEvents(chatId);
+    if(expectedEvents&&JSON.stringify(events)!==JSON.stringify(expectedEvents))throw new Error('Time Skip events changed; retry.');
     const currentDay = getCurrentDay(chatId);
     const currentDayCount = (currentDay && typeof currentDay.dayCount === 'number') ? currentDay.dayCount : null;
     const currentElapsedDay = (currentDay && Number.isInteger(currentDay.elapsedStoryDays)) ? currentDay.elapsedStoryDays : 0;
@@ -813,14 +859,14 @@ async function applyEventUpdates(chatId, updates) {
     // underway" instead of forcing it to invent a duplicate new Event.
     for (const id of (updates.inProgress || [])) {
         const event = events.find(e => e.id === id);
-        if (event && event.tier !== 'persistent' && event.status === 'pending') {
+        if (event && event.tier !== 'persistent' && event.status === 'pending' && reader.allow(recordText(event),'status')) {
             event.status = 'inprogress';
         }
     }
 
     for (const id of (updates.resolved || [])) {
         const event = events.find(e => e.id === id);
-        if (event && event.tier !== 'persistent') {
+        if (event && event.tier !== 'persistent' && reader.allow(recordText(event),'status')) {
             event.status = 'resolved';
             event.resolveDay = currentDayCount;
             event.resolveElapsedDay = currentElapsedDay;
@@ -829,7 +875,7 @@ async function applyEventUpdates(chatId, updates) {
 
     for (const id of (updates.missed || [])) {
         const event = events.find(e => e.id === id);
-        if (event && event.tier !== 'persistent') {
+        if (event && event.tier !== 'persistent' && reader.allow(recordText(event),'status')) {
             event.status = 'missed';
             event.resolveDay = currentDayCount;
             event.resolveElapsedDay = currentElapsedDay;
@@ -842,7 +888,7 @@ async function applyEventUpdates(chatId, updates) {
     const tierChanges = (updates.tierChanges && typeof updates.tierChanges === 'object') ? updates.tierChanges : {};
     for (const [id, tier] of Object.entries(tierChanges)) {
         const event = events.find(e => e.id === id);
-        if (event && event.tier !== 'undetermined' && event.tier !== 'persistent' && VALID_TIERS.includes(tier) && event.tier !== tier) {
+        if (event && event.tier !== 'undetermined' && event.tier !== 'persistent' && VALID_TIERS.includes(tier) && event.tier !== tier && reader.allow(recordText(event),'status')) {
             event.tier = tier;
             event.tierSetDay = currentDayCount;
             event.tierSetElapsedDay = currentElapsedDay;
@@ -871,7 +917,7 @@ async function applyEventUpdates(chatId, updates) {
     // occurrence. Fail closed at the persistence boundary just like normal Event
     // Generation: reject duplicates/near-duplicates against the entire event
     // ledger (including concluded history) and reject retrospective summaries.
-    const forwardNovelEvents = filterForwardNovelEvents(updates.newEvents || [], events, {
+    const forwardNovelEvents = filterForwardNovelEvents((Array.isArray(updates.newEvents) ? updates.newEvents : []).filter(event=>reader.allow(recordText(event),'status')), events, {
         currentDay,
         calendarConfig: getCalendarConfig(chatId),
         onReject: (event, reason, details = {}) => {
@@ -881,7 +927,7 @@ async function applyEventUpdates(chatId, updates) {
                 // newEvents. If the matching tracked Event is pending and the
                 // duplicate says the occurrence is already underway, advance the
                 // tracked record instead of merely throwing the model output away.
-                if (reference?.status === 'pending' && reference?.tier !== 'persistent' && isLikelyCurrentOccurrenceEvent(event)) {
+                if (reference?.status === 'pending' && reference?.tier !== 'persistent' && isLikelyCurrentOccurrenceEvent(event) && reader.allow(recordText(reference),'status')) {
                     reference.status = 'inprogress';
                     dlog(`[NWST Timeskip] Rejected duplicate current-occurrence event and advanced existing Event to inprogress: "${reference?.title || '(untitled)'}"`);
                 } else {
@@ -895,7 +941,7 @@ async function applyEventUpdates(chatId, updates) {
 
     // Persist the modified event ledger after duplicate/current-occurrence
     // recovery has had a chance to advance matching existing Events.
-    await saveAllEvents(chatId, events);
+    await saveAllEvents(chatId, events,reader.validate);
 
     // Add only validated new events after participant completion. NPC events that
     // still lack a resolvable named participant are preserved and surfaced for review.
@@ -906,12 +952,13 @@ async function applyEventUpdates(chatId, updates) {
     for (const newEvent of participantResult.events) {
         // Time skips may create ordinary future events, but never Persistent
         // trackers. Persistent additions require the scanner/generation approval path.
-        if (newEvent?.tier === 'persistent') continue;
+        if (newEvent?.tier === 'persistent' || !reader.allow(recordText(newEvent),'status')) continue;
+        reader.assert();
         await addEvent(chatId, {
             ...newEvent,
             status: 'pending',
             origin: 'generated'
-        });
+        },reader.validate);
     }
     if (participantResult.invalidNPC.length) {
         console.warn('[NWST TimeSkip] Preserved NPC event(s) that still need participant review:', participantResult.invalidNPC);
@@ -919,17 +966,21 @@ async function applyEventUpdates(chatId, updates) {
     }
 }
 
-async function applyConditionUpdates(chatId, updates, enabledKeys = null) {
+async function applyConditionUpdates(chatId, updates, enabledKeys = null, reader = captureRumorReader(chatId), expectedConditions = null) {
+    if(expectedConditions&&JSON.stringify(getConditions(chatId))!==JSON.stringify(expectedConditions))throw new Error('Time Skip conditions changed; retry.');
     for (const [key, content] of Object.entries(updates)) {
         if (enabledKeys instanceof Set && !enabledKeys.has(key)) continue;
-        if (content) {
-            await updateConditionContent(chatId, key, content);
+        if (typeof content === 'string' && content.trim()) {
+            reader.assert();
+            if(reader.allow(content,'fact',getConditions(chatId)[key]?.content||''))await updateConditionContent(chatId, key, content,reader.validate);
         }
     }
 }
 
-async function applyNotebookUpdates(chatId, updates) {
+async function applyNotebookUpdates(chatId, updates, reader = captureRumorReader(chatId), expectedNotebook = null) {
+    reader.assert();
     const notebook = getNotebook(chatId);
+    if(expectedNotebook && JSON.stringify(notebook)!==JSON.stringify(expectedNotebook))throw new Error('Time Skip notebook changed; retry.');
     const CORE_FIELDS = ['unresolvedDetail', 'promiseThreatDeadline', 'offscreenPressure', 'doNotForget'];
     const MYSTERY_FIELDS = ['establishedFacts', 'plantedDetails', 'characterWhereabouts', 'inconsistenciesFlagged', 'currentToneAtmosphere'];
 
@@ -941,7 +992,7 @@ async function applyNotebookUpdates(chatId, updates) {
                 .filter(index => Number.isInteger(index) && index >= 0 && index < section[fieldName].length)
                 .sort((a, b) => b - a);
             for (const index of validIndexes) {
-                section[fieldName].splice(index, 1);
+                if(reader.allow(section[fieldName][index],'destructive'))section[fieldName].splice(index, 1);
             }
         }
     };
@@ -953,7 +1004,7 @@ async function applyNotebookUpdates(chatId, updates) {
             for (const bullet of bullets) {
                 if (typeof bullet !== 'string') continue;
                 const trimmed = bullet.trim();
-                if (trimmed && !section[fieldName].includes(trimmed)) {
+                if (trimmed && !section[fieldName].includes(trimmed) && reader.allow(trimmed,socialField(fieldName))) {
                     section[fieldName].push(trimmed);
                 }
             }
@@ -965,7 +1016,7 @@ async function applyNotebookUpdates(chatId, updates) {
     applyRemovals(notebook.mystery, updates.removeMysteryBullets, MYSTERY_FIELDS);
     applyAdditions(notebook.mystery, updates.addMysteryBullets, MYSTERY_FIELDS);
 
-    await saveNotebook(chatId, notebook);
+    await saveNotebook(chatId, notebook,reader.validate);
     dlog('[NWST Timeskip] Notebook updates applied.');
 }
 

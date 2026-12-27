@@ -12,7 +12,7 @@
 //   • validateSecrets(chatId) → array of validation warnings
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId } from '../utils.js?v=1.3.92';
 import { getAllSecrets } from '../data/notebook.js';
 import { rankSecrets } from './secretsScoring.js';
 import { getSceneContext, getSidecarState } from './secretsSidecar.js';

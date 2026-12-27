@@ -1,4 +1,8 @@
+import { beginScannerHandoff, finishScannerHandoff } from './lib/scannerHandoff.js';
+import { isNarrativeChatMessage } from './llm/detectedEventValidation.js';
 /* eslint-disable */
+import { captureChatScope, isChatScopeActive } from './utils.js?v=1.3.92';
+import { beginCharacterLibraryLoad } from './lib/characterLibraryLoad.js';
 // =============================================================================
 // Narrative World State Tracker (NWST) — Main Entry Point
 // =============================================================================
@@ -41,7 +45,7 @@ const MODULE_NAME = 'nwst';
 
 /** Runtime revision used to distinguish a genuinely current initialization
  * from a completed promise left behind by an older hot-loaded build. */
-const RUNTIME_REVISION = '1.3.88';
+const RUNTIME_REVISION = '1.3.92';
 
 /** Human-readable name shown in toasts and logs. */
 const MODULE_NAME_FANCY = 'Narrative World State Tracker';
@@ -106,7 +110,7 @@ function getChatId() {
 }
 
 // Re-export utils for modules that import from index.js directly
-export { nwstToast, getChatId } from './utils.js?v=1.3.88';
+export { nwstToast, getChatId } from './utils.js?v=1.3.92';
 export { MODULE_NAME };
 
 // ── Default settings (global, NOT per-chat) ────────────────────────────────
@@ -120,6 +124,7 @@ const defaultSettings = {
     // Connection profiles — store the profile IDs from ST's connection manager
     connections: {
         planningLLM: '',
+        rumorSecretInterpretationLLM: '',
         dayAdvancementLLM: '',
         narrativeConsistencyLLM: '',
         secretsSidecarLLM: '',
@@ -316,6 +321,10 @@ function setSetting(key, value) {
     const { extensionSettings, saveSettingsDebounced } = SillyTavern.getContext();
     extensionSettings[MODULE_NAME][key] = value;
     saveSettingsDebounced();
+    if (key === 'enabled' || key === 'scanPaused') {
+        try { globalThis.window?.__nwstInvalidateAmbientRiskInjection?.(); } catch (_) { /* prompt only */ }
+        try { globalThis.window?.nwstRefreshRumorMill?.(); } catch (_) { /* UI only */ }
+    }
 }
 
 export { getSetting, setSetting, defaultSettings };
@@ -550,11 +559,11 @@ function wireEnableToggle() {
 
         if (enabled) {
             debug('Extension enabled — starting scanner.');
-            const { startScanner } = await import('./llm/scanner.js?v=1.3.88');
+            const { startScanner } = await import('./llm/scanner.js?v=1.3.92');
             startScanner();
         } else {
             debug('Extension disabled — stopping scanner.');
-            const { stopScanner } = await import('./llm/scanner.js?v=1.3.88');
+            const { stopScanner } = await import('./llm/scanner.js?v=1.3.92');
             stopScanner();
         }
 
@@ -575,12 +584,12 @@ function wireEnableToggle() {
 
         if (getSetting('scanPaused')) {
             debug('Scanning paused — freezing cadence and stopping scanner.');
-            const { freezeScannerCadence, stopScanner } = await import('./llm/scanner.js?v=1.3.88');
+            const { freezeScannerCadence, stopScanner } = await import('./llm/scanner.js?v=1.3.92');
             await freezeScannerCadence();
             stopScanner();
         } else {
             debug('Scanning resumed — restoring frozen cadence and starting scanner.');
-            const { resumeScannerCadence, startScanner } = await import('./llm/scanner.js?v=1.3.88');
+            const { resumeScannerCadence, startScanner } = await import('./llm/scanner.js?v=1.3.92');
             await resumeScannerCadence();
             startScanner();
         }
@@ -653,6 +662,10 @@ export function updatePauseButton() {
  */
 async function onChatChanged() {
     const { chatMetadata, chatId } = SillyTavern.getContext();
+    const characterMigrationScope=captureChatScope();
+    const scannerHandoff=beginScannerHandoff(characterMigrationScope,(SillyTavern.getContext().chat||[]).filter(isNarrativeChatMessage).length);
+    const finishCharacterLoad=beginCharacterLibraryLoad(characterMigrationScope);
+    try {
     log('Chat changed — reloading NWST data for new chat.');
 
     // Reset per-session profile warnings so the user is re-notified
@@ -667,12 +680,14 @@ async function onChatChanged() {
     if (chatId) {
         try {
             const { recoverInterruptedTimeSkip } = await import('./llm/timeskip.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             await recoverInterruptedTimeSkip(chatId);
         } catch (e) {
             console.warn('[NWST] Interrupted Time Skip recovery failed (non-fatal):', e);
         }
         try {
             const { recoverInterruptedDayAdvancement } = await import('./llm/dayAdvancement.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             await recoverInterruptedDayAdvancement(chatId);
         } catch (e) {
             console.warn('[NWST] Interrupted day-advance recovery failed (non-fatal):', e);
@@ -683,16 +698,19 @@ async function onChatChanged() {
     if (chatId) {
         try {
             const { migrateLegacyData } = await import('./data/storage.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const legacyMigrated = await migrateLegacyData(chatId);
             if (legacyMigrated) {
                 log(`Legacy data migrated for chat: ${chatId}`);
             }
             const { ensureMoonConfigMigrated } = await import('./data/moons.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const moonMigrated = await ensureMoonConfigMigrated(chatId);
             if (moonMigrated) log(`Moon configuration migrated to per-chat storage for ${chatId}.`);
 
             // Migrate event data to ensure all events have latest fields
             const { migrateEventData, cleanupPromotedConcludedEvents, reconcileEventTiers } = await import('./data/events.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const eventsMigrated = await migrateEventData(chatId);
             if (eventsMigrated > 0) {
                 log(`Event data migration: ${eventsMigrated} events updated for chat ${chatId}`);
@@ -703,6 +721,7 @@ async function onChatChanged() {
             }
 
             const { migrateTemporalState } = await import('./data/timeMigration.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const temporal = await migrateTemporalState(chatId);
             if (temporal.changed) {
                 log(`Temporal state migration: dayCount ${temporal.dayCount}, elapsed story days ${temporal.elapsedStoryDays}.`);
@@ -711,21 +730,36 @@ async function onChatChanged() {
             if (eventReconciliation.changed) log(`Event tiers reconciled on chat load: ${eventReconciliation.retiered} moved, ${eventReconciliation.missed} missed.`);
 
             const { repairSecretKnowledgeIntegrity } = await import('./data/notebook.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const repairedSecrets = await repairSecretKnowledgeIntegrity(chatId);
             if (repairedSecrets > 0) {
                 log(`Secret knowledge integrity repair: ${repairedSecrets} secret(s) normalized.`);
             }
 
-            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.88');
+            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.92');
+            if(!isChatScopeActive(characterMigrationScope))return;
             const purgedPcIntentions = await purgeUserCharacterIntentions(chatId);
             if (purgedPcIntentions > 0) {
                 log(`Hidden Intentions integrity repair: removed ${purgedPcIntentions} user-character record(s).`);
             }
+
         } catch (e) {
             console.warn('[NWST] Migration check failed (non-fatal):', e);
         }
+        // Character Library is independently recoverable; an unrelated legacy
+        // migration failure must not silently prevent its upgrade.
+        try {
+            if(characterMigrationScope?.metadataRef===chatMetadata&&characterMigrationScope?.chatId===String(chatId)&&isChatScopeActive(characterMigrationScope)){
+                const { migrateCharacterLibraryForScope }=await import('./data/characterLibraryStorage.js');
+            if(!isChatScopeActive(characterMigrationScope))return;
+                await migrateCharacterLibraryForScope(characterMigrationScope);
+            }
+        } catch(e){console.warn('[NWST] Character Library migration failed (non-fatal):',e);}
     }
 
+    } finally { finishCharacterLoad(); if(!isChatScopeActive(characterMigrationScope))finishScannerHandoff(scannerHandoff); }
+
+    if(!isChatScopeActive(characterMigrationScope)){finishScannerHandoff(scannerHandoff);return;}
     // Refresh the UI with data from the new chat's metadata
     // Uses window-level refreshAllUI provided by ui/panel.js
     if (typeof window.nwstRefreshAllUI === 'function') {
@@ -746,17 +780,16 @@ async function onChatChanged() {
     // Restart scanner for the new chat. If Pause is global, snapshot this
     // chat's cadence on entry so messages written here while paused cannot
     // consume its main/sidecar/warmup/Hidden Intentions countdowns.
-    if (getSetting('enabled') && !getSetting('scanPaused')) {
-        import('./llm/scanner.js?v=1.3.88').then(({ restartScanner }) => {
-            restartScanner();
-        });
-    } else if (getSetting('enabled') && getSetting('scanPaused')) {
-        try {
-            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.88');
-            await freezeScannerCadence();
-        } catch (e) {
-            console.warn('[NWST] Could not freeze cadence for paused chat (non-fatal):', e);
-        }
+    try {
+        const scanner = await import('./llm/scanner.js?v=1.3.92');
+        if(!isChatScopeActive(characterMigrationScope)){finishScannerHandoff(scannerHandoff);return;}
+        const handoff=finishScannerHandoff(scannerHandoff);
+        if(!handoff)return;
+        if(getSetting('enabled')&&!getSetting('scanPaused')) await scanner.restartScanner(handoff);
+        else if(getSetting('enabled')&&getSetting('scanPaused')) await scanner.freezeScannerCadence();
+    } catch(e) {
+        finishScannerHandoff(scannerHandoff);
+        console.warn('[NWST] Scanner ownership handoff failed:',e);
     }
 
     debug('Chat metadata available:', !!chatMetadata);
@@ -797,6 +830,8 @@ async function initOnce() {
 
     // 3. Run one-time migrations for the currently open chat (if needed)
     //    This handles the case where the user opens ST with a chat already active
+    const characterMigrationScope=captureChatScope();
+    const finishCharacterLoad=beginCharacterLibraryLoad(characterMigrationScope);
     try {
         const { chatId } = SillyTavern.getContext();
         if (chatId) {
@@ -832,13 +867,21 @@ async function initOnce() {
             if (repairedSecrets > 0) log(`Secret knowledge integrity repair: ${repairedSecrets} secret(s) normalized.`);
 
 
-            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.88');
+            const { purgeUserCharacterIntentions } = await import('./llm/hiddenIntentions.js?v=1.3.92');
             const purgedPcIntentions = await purgeUserCharacterIntentions(chatId);
             if (purgedPcIntentions > 0) log(`Hidden Intentions integrity repair: removed ${purgedPcIntentions} user-character record(s).`);
+
         }
     } catch (e) {
         console.warn('[NWST] Init migration check failed (non-fatal):', e);
     }
+    try {
+        if(characterMigrationScope&&isChatScopeActive(characterMigrationScope)){
+            const { migrateCharacterLibraryForScope }=await import('./data/characterLibraryStorage.js');
+            await migrateCharacterLibraryForScope(characterMigrationScope);
+        }
+    } catch(e){console.warn('[NWST] Character Library startup migration failed (non-fatal):',e);}
+    finally { finishCharacterLoad(); }
 
     // 3. Register the panel in ST's extensions dropdown
     await registerPanel();
@@ -856,6 +899,16 @@ async function initOnce() {
     const { eventSource, event_types } = SillyTavern.getContext();
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
     log('CHAT_CHANGED listener registered.');
+    // The panel is visible before this listener is wired. A chat switch
+    // during initialization can therefore miss both the startup scope and
+    // CHAT_CHANGED handler. Catch the now-current scope exactly once.
+    const settledCharacterScope=captureChatScope();
+    if(settledCharacterScope&&!isChatScopeActive(characterMigrationScope)){
+        try {
+            const { migrateCharacterLibraryForScope }=await import('./data/characterLibraryStorage.js');
+            await migrateCharacterLibraryForScope(settledCharacterScope);
+        } catch(e){console.warn('[NWST] Character Library late-start migration failed (non-fatal):',e);}
+    }
 
     // 5. Set initial UI state based on loaded settings
     updateStatusLabel();
@@ -864,7 +917,7 @@ async function initOnce() {
     // 7. Start background scanner if extension is enabled
     if (getSetting('enabled') && !getSetting('scanPaused')) {
         try {
-            const { startScanner } = await import('./llm/scanner.js?v=1.3.88');
+            const { startScanner } = await import('./llm/scanner.js?v=1.3.92');
             startScanner();
             log('Background scanner started.');
         } catch (err) {
@@ -872,7 +925,7 @@ async function initOnce() {
         }
     } else if (getSetting('enabled') && getSetting('scanPaused')) {
         try {
-            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.88');
+            const { freezeScannerCadence } = await import('./llm/scanner.js?v=1.3.92');
             await freezeScannerCadence();
             log('Scanner paused; cadence checkpoint frozen for this chat.');
         } catch (err) {

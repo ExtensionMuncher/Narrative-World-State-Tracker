@@ -196,7 +196,7 @@ export function defaultWeatherProfilesState() {
 
 export function getWeatherProfilesState(chatId) {
     const raw = getChatData(chatId, 'weatherProfiles');
-    const state = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : defaultWeatherProfilesState();
+    const state = raw && typeof raw === 'object' && !Array.isArray(raw) ? clone(raw) : defaultWeatherProfilesState();
     state.enabled = state.enabled === true;
     state.affectForecast = state.affectForecast !== false;
     state.showOnHome = state.showOnHome !== false;
@@ -217,7 +217,8 @@ export function getWeatherProfilesState(chatId) {
         p.activeSystem = p.activeSystem && typeof p.activeSystem === 'object' ? p.activeSystem : null;
         p.frequency = ['rare','occasional','active'].includes(p.frequency) ? p.frequency : 'occasional';
     });
-    if (state.activeProfileId && !state.profiles.some(p => p.id === state.activeProfileId)) {
+    if ((state.activeProfileId && !state.profiles.some(p => p.id === state.activeProfileId)) ||
+        (state.enabled && !Object.hasOwn(state, 'activeProfileId') && state.profiles.length === 1)) {
         state.activeProfileId = state.profiles[0]?.id || null;
     }
     return state;
@@ -395,7 +396,7 @@ function rangeRoll([min, max], rand, severity) {
 }
 function hasRecentSevere(profile, elapsedDay) {
     const history = profile.history || [];
-    const recent = history.filter(h => Number.isFinite(h.endedElapsedDay) && elapsedDay - h.endedElapsedDay <= 4);
+    const recent = history.filter(h => Number.isFinite(h.endedElapsedDay) && elapsedDay >= h.endedElapsedDay && elapsedDay - h.endedElapsedDay <= 4);
     return recent.length > 0;
 }
 function activeSystemStatus(system, elapsedDay) {
@@ -448,7 +449,7 @@ function systemFromOverride(override) {
 
 export function prepareSevereWeatherAdvance(chatId, { targetElapsedDay, season, dayCount }) {
     const state = getWeatherProfilesState(chatId);
-    if (!state.enabled || !state.activeProfileId) return { state, changed: false, system: null, status: 'disabled', toast: '' };
+    if (!state.enabled) return { state, changed: false, system: null, status: 'disabled', toast: '' };
     const profile = state.profiles.find(p => p.id === state.activeProfileId);
     if (!profile) return { state, changed: false, system: null, status: 'no-profile', toast: '' };
     const next = clone(state);
@@ -554,17 +555,53 @@ export function getSevereWeatherConstraint(chatId, currentElapsedDay = null) {
     const p = state.profiles.find(x => x.id === state.activeProfileId);
     if (!p) return '';
     const elapsed = Number.isFinite(currentElapsedDay) ? currentElapsedDay : (getCurrentDay(chatId)?.elapsedStoryDays || 0);
-    if (p.activeSystem && activeSystemStatus(p.activeSystem, elapsed) !== 'expired') {
-        return formatSystemConstraint(p.activeSystem, elapsed, p);
+    const system = projectedWeatherSystem(p, elapsed);
+    return system ? formatSystemConstraint(system, elapsed, p) : '';
+}
+
+// Read-only projection shared by forecast, Home and narrative; never rolls RNG.
+function projectedWeatherSystem(profile, elapsed) {
+    const stored = profile.activeSystem;
+    const live = stored && activeSystemStatus(stored, elapsed) !== 'expired';
+    if (live && stored.source === 'override') return stored;
+    const activeOverride = matchingOverride(profile, elapsed, 0);
+    if (activeOverride) return systemFromOverride(activeOverride);
+    if (live) return stored;
+    const upcoming = matchingOverride(profile, elapsed, 6);
+    return upcoming ? systemFromOverride(upcoming) : null;
+}
+
+export function getWeatherNarrativeContext(chatId, elapsed) {
+    const state = getWeatherProfilesState(chatId);
+    if (!state.enabled || !state.affectForecast) return '';
+    const profile = state.profiles.find(p => p.id === state.activeProfileId);
+    if (!profile) return '';
+    const system = projectedWeatherSystem(profile, elapsed);
+    if (!system) return '';
+    const status = activeSystemStatus(system, elapsed);
+    const delta = system.startsElapsedDay - elapsed;
+    const timing = status === 'upcoming' ? `begins in ${delta} day(s); not active yet`
+        : status === 'recovery' ? 'active phase ended; recovery conditions remain'
+        : `active today${system.startsElapsedDay === elapsed && system.timeOfDay !== 'all day' ? ' (' + system.timeOfDay + ')' : ''}`;
+    return `Severe weather (authoritative over ordinary weather prose): ${system.severity} ${system.label}; ${timing}. Honor this timing; do not advance the system yourself.`;
+}
+
+// Rebase only elapsed coordinates; keep IDs, types, configuration and durations.
+export function rebaseWeatherProfiles(raw, delta) {
+    const next = clone(raw ?? null);
+    for (const profile of (Array.isArray(next?.profiles) ? next.profiles : [])) {
+        if (!profile || typeof profile !== 'object') continue;
+        for (const system of [profile.activeSystem, ...(Array.isArray(profile.history) ? profile.history : [])]) {
+            if (!system) continue;
+            for (const field of ['startsElapsedDay', 'generatedElapsedDay', 'endedElapsedDay']) {
+                if (Number.isFinite(system[field])) system[field] += delta;
+            }
+        }
+        for (const override of (Array.isArray(profile.overrides) ? profile.overrides : [])) {
+            if (override && Number.isFinite(override.startElapsedDay)) override.startElapsedDay += delta;
+        }
     }
-    // A newly-scheduled manual override should constrain forecast regeneration
-    // immediately, even before the next story-day advancement persists it as the
-    // profile's activeSystem.
-    const override = matchingOverride(p, elapsed, 6);
-    if (!override) return '';
-    const system = systemFromOverride(override);
-    system.id = `override_preview_${override.id || elapsed}`;
-    return formatSystemConstraint(system, elapsed, p);
+    return next;
 }
 
 export function formatSystemConstraint(system, elapsedDay, profile = null) {
@@ -595,23 +632,16 @@ export function getWeatherHomeStatus(chatId) {
     const p = state.profiles.find(x => x.id === state.activeProfileId);
     if (!p) return { profileName: '', text: 'Severe weather enabled, but no Weather Profile is selected.', icon: '🌩️' };
     const elapsed = getCurrentDay(chatId)?.elapsedStoryDays || 0;
-    if (!p.activeSystem) {
-        const override = matchingOverride(p, elapsed, 6);
-        if (override) {
-            const delta = Math.max(0, Number(override.startElapsedDay) - elapsed);
-            const label = override.customName || WEATHER_EVENT_DEFS[override.type]?.label || titleCase(override.type || 'Custom Weather');
-            return { profileName: p.name, text: `${override.severity || 'severe'} ${label} · override ${delta > 0 ? `in ${delta} day${delta === 1 ? '' : 's'}` : 'active'}`, icon: WEATHER_EVENT_DEFS[override.type]?.icon || '⚠️' };
-        }
-        return { profileName: p.name, text: 'No severe weather active.', icon: '🌤️' };
-    }
-    const status = activeSystemStatus(p.activeSystem, elapsed);
-    if (status === 'expired') return { profileName: p.name, text: 'No severe weather active.', icon: '🌤️' };
-    const delta = Number(p.activeSystem.startsElapsedDay || 0) - elapsed;
-    let text = `${p.activeSystem.severity} ${p.activeSystem.label}`;
+    const system = projectedWeatherSystem(p, elapsed);
+    if (!system) return { profileName: p.name, text: 'No severe weather active.', icon: '🌤️' };
+    const status = activeSystemStatus(system, elapsed);
+    const delta = Number(system.startsElapsedDay || 0) - elapsed;
+    let text = `${system.severity} ${system.label}`;
     if (delta > 0) text += ` · begins in ${delta} day${delta === 1 ? '' : 's'}`;
     else if (status === 'recovery') text += ' · recovery conditions';
     else text += ' · active';
-    return { profileName: p.name, text, icon: p.activeSystem.icon || '⚠️' };
+    if (system.source === 'override') text += ' · override';
+    return { profileName: p.name, text, icon: system.icon || '⚠️' };
 }
 
 export function profileSummary(profile) {

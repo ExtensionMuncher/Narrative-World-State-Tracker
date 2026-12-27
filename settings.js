@@ -7,7 +7,8 @@
 //
 // Global settings (stored in extension_settings.nwst):
 //   • enabled, scanPaused, debugMode
-//   • connections (planningLLM, dayAdvancementLLM, narrativeConsistencyLLM, secretsSidecarLLM, hiddenIntentionsLLM)
+//   • connections (planningLLM, dayAdvancementLLM, narrativeConsistencyLLM, secretsSidecarLLM, hiddenIntentionsLLM,
+//     ambientRiskNarrationLLM)
 //   • scanFrequency
 //   • injection settings
 //   • plannerPrompt
@@ -429,7 +430,7 @@ export function importGlobalSettings(jsonString) {
  * @returns {string} JSON string
  */
 export function exportChatData(chatId) {
-    const data = getAllChatData(chatId);
+    const data = getAllChatData(chatId,{preserveUninitializedCharacterLibrary:true});
     return JSON.stringify(data, null, 2);
 }
 
@@ -445,7 +446,7 @@ export async function importChatData(chatId, jsonString) {
         if (!getActiveChatContext(chatId, 'import chat data')) return false;
         const data = JSON.parse(jsonString);
         if (typeof data !== 'object' || data === null || Array.isArray(data)) return false;
-        await setAllChatData(chatId, data);
+        await setAllChatData(chatId, data, null, null, {legacyCharacterImport:true});
         if (!getActiveChatContext(chatId, 'continue importing chat data')) return false;
         if (Object.prototype.hasOwnProperty.call(data, 'weatherProfiles')) {
             if (!await persistNormalizedImportedWeatherProfiles(chatId)) return false;
@@ -472,10 +473,10 @@ export function exportAll(chatId) {
     try {
         if (!getActiveChatContext(chatId, 'export all data')) return null;
         const bundle = {
-            version: '1.3.88',
+            version: '1.3.92',
             exportedAt: new Date().toISOString(),
             globalSettings: JSON.parse(exportGlobalSettings()),
-            chatData: getAllChatData(chatId),
+            chatData: getAllChatData(chatId,{preserveUninitializedCharacterLibrary:true}),
             standaloneChatMeta: getStandaloneChatMeta(chatId)
         };
         return JSON.stringify(bundle, null, 2);
@@ -510,7 +511,7 @@ export async function importAll(chatId, jsonString) {
         // Restore chat data — MUST await the async write or the success toast
         // fires before data is actually persisted (and failures stay silent).
         if (bundle.chatData) {
-            await setAllChatData(chatId, bundle.chatData);
+            await setAllChatData(chatId, bundle.chatData, null, null, {legacyCharacterImport:true});
             if (!getActiveChatContext(chatId, 'continue importing all data')) return false;
             if (Object.prototype.hasOwnProperty.call(bundle.chatData, 'weatherProfiles')) {
                 if (!await persistNormalizedImportedWeatherProfiles(chatId)) return false;

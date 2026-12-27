@@ -57,7 +57,7 @@ function normalizeMoon(moon, index) {
 export function normalizeMoonConfig(value) {
     const source = value && typeof value === 'object' ? value : DEFAULT_MOON_CONFIG;
     const fallbackCycle = Number(source.moonCycleDays);
-    let moons = Array.isArray(source.moons) ? source.moons.map(normalizeMoon) : [];
+    let moons = Array.isArray(source.moons) ? source.moons.map((moon,index)=>normalizeMoon(index===0 && moon?.cycleDays==null?{...moon,cycleDays:fallbackCycle}:moon,index)) : [];
     if (moons.length === 0) {
         moons = [normalizeMoon({
             id: 'primary',
@@ -71,18 +71,19 @@ export function normalizeMoonConfig(value) {
     return {
         enableMoons: source.enableMoons !== false,
         enableMoonPhenomena: source.enableMoonPhenomena !== false,
-        moonCycleDays: Number.isFinite(fallbackCycle) && fallbackCycle >= 1 && fallbackCycle <= 999
-            ? fallbackCycle : 29.53,
+        moonCycleDays: moons[0].cycleDays,
         moons
     };
 }
 
 function legacyMoonSeed() {
+    const legacyCycle=getSetting('moonCycleDays') || 29.53;
+    const legacyMoons=getSetting('moons');
     return normalizeMoonConfig({
         enableMoons: getSetting('enableMoons') !== false,
         enableMoonPhenomena: getSetting('enableMoonPhenomena') !== false,
-        moonCycleDays: getSetting('moonCycleDays') || 29.53,
-        moons: getSetting('moons')
+        moonCycleDays: legacyCycle,
+        moons: Array.isArray(legacyMoons)?legacyMoons.map((moon,i)=>i===0?{...moon,cycleDays:legacyCycle}:moon):legacyMoons
     });
 }
 

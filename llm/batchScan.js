@@ -1,5 +1,11 @@
+import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain, fingerprint} from './initializationRecovery.js';
+import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT} from './detectedEventTiming.js';
+import { makePublicContinuityAdmission, admitsPublicEvent, filterPublicNotebook } from './publicContinuity.js';
+import { runInitialization, captureInitializationBoundary } from './initialization.js';
 /* eslint-disable */
 import { generateWithProfile } from './connections.js';
+import { DISCOVERY_PROMPT, discoveryChunks, parseDiscovery, applyDiscovery } from './characterLibraryInitialization.js';
+import { IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 // =============================================================================
 // NWST Batch Scan — llm/batchScan.js
@@ -20,16 +26,23 @@ import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 //   7. Runs once — non-compounding
 // =============================================================================
 
-import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.3.88';
-import { chatHasData, getChatData, setChatData, setAllChatData } from '../data/storage.js';
-import { getSettingContext, getCalendarConfig, getSeasonConfig, getStartDate, saveStartDate, getEraPin } from '../data/worldState.js';
-import { computeDeterministicDate, dayOfYearFor, parseCurrentCalendarDate, daysBetweenCalendarDates, startWeekdayForAnchor, calendarMonthLayoutFor, extractYearFromText } from '../lib/calendarMath.js';
+import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.3.92';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
+import { chatHasData, getChatData, setChatData, setAllChatData, readStoredCharacterLibrary, mutateStoredCharacterLibrary } from '../data/storage.js';
+import { getSettingContext, getCalendarConfig, getSeasonConfig, getStartDate, getEraPin } from '../data/worldState.js';
+import { computeDeterministicDate, dayOfYearFor, parseCurrentCalendarDate, daysBetweenCalendarDates, startWeekdayForAnchor, calendarMonthLayoutFor, extractYearFromText, yearLengthFor, configuredDateFormatDMY, isNumericCalendarDisplay } from '../lib/calendarMath.js';
 import { resolveProfile } from './connections.js';
 import { regenerateForecast, computeSeason } from './dayAdvancement.js';
 import { dlog } from "../lib/debug.js";
 import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js';
 import { completeEventParticipants } from './eventParticipants.js';
-import { isNarrativeChatMessage } from './detectedEventValidation.js';
+import { captureRumorReader, recordText, protectNotebookSeed, protectReplacement } from './rumorReader.js';
+import { isEnabled, isPaused } from '../settings.js';
+import { findDuplicateEventCandidate, isLikelyRetrospectiveEvent, isRedundantPersistentState } from './eventNovelty.js';
+import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js';
+
+let batchLoadingOwner = null;
 
 function isActiveBatchChat(chatId) {
     return Boolean(chatId) && getChatId() === chatId;
@@ -395,7 +408,8 @@ export function computeDayOfYearFromDate(dateStr, calendarConfig) {
 // ── Internal prompts ───────────────────────────────────────────────────────
 
 // Chunk analysis prompt — used for each chunk pass
-const BATCH_CHUNK_PROMPT = `You are analyzing a segment of a roleplay chat history to build a world state. Read carefully and extract structured scene-level information.
+const BATCH_CHUNK_PROMPT = `${DETECTED_TIMING_PROMPT} Preserve exact temporal evidence and any explicit scene date headers for synthesis.
+You are analyzing a segment of a roleplay chat history to build a world state. Read carefully and extract structured scene-level information.
 
 === SCENE STRUCTURE ===
 Break this chunk into narrative scenes. A new scene begins when:
@@ -420,7 +434,7 @@ After listing scenes, provide:
 10. CHARACTER GROUPINGS — Social groupings and dynamics observed
 
 === WORLD-LEVEL NOTE ===
-Distinguish between chat-detected events (things characters are actively discussing/planning) and world-level context (seasonal shifts, political undercurrents, environmental changes that could generate events even if no one mentioned them).
+For each detected NPC plan preserve the exact complete source proposition, governing clauses, speaker attribution, semanticAuthority and frameEvidence in the analysis so synthesis can quote it. Distinguish between chat-detected events (things characters are actively discussing/planning) and world-level context (seasonal shifts, political undercurrents, environmental changes that could generate events even if no one mentioned them).
 
 === MOTIVE GROUNDING ===
 When the prose explicitly states WHY a character acted, preserve that motive. Do not reinterpret fear, desperation, panic, confusion, impulsiveness, self-preservation, or reactive behavior as confidence, strategy, dominance, bravery, or calculated control unless the text establishes it. Dramatic writing style is not evidence of a different motive.
@@ -436,7 +450,8 @@ Accumulated Analysis:
 [Then your cross-scene aggregated findings in plain text for later synthesis]`;
 
 // Final synthesis system prompt — used for the structured JSON pass
-const BATCH_SYNTHESIS_SYSTEM_PROMPT = `You are synthesizing a complete initial world state for a narrative roleplay tracking extension. You have already analyzed the full chat history. Now produce a structured JSON object.
+const BATCH_SYNTHESIS_SYSTEM_PROMPT = `${DETECTED_TIMING_PROMPT}
+You are synthesizing a complete initial world state for a narrative roleplay tracking extension. You have already analyzed the full chat history. Now produce a structured JSON object.
 
 === DATE RESOLUTION — READ THIS FIRST ===
 Determining the current in-game date is your most important task. Follow this priority order STRICTLY:
@@ -520,8 +535,9 @@ Past events belong in the notebook (established facts, planted details). If some
 
 Every event MUST answer the question: "What is coming next because of this?" If the answer is "it already happened," delete that event.
 
-=== EVENT SCHEDULED DATES ===
-Use the cyclical dayCount you compute below as the current position within the configured calendar year. For relative timing, calculate the ACTUAL target "Day #" within that annual cycle and wrap at the configured year length. Never output expressions like "Day N+7". Named/configured calendar dates are also accepted.
+=== EVENT SCHEDULED DATES (GENERATED EVENTS ONLY) ===
+Detected NPC plans must instead return evidence and temporalEvidence, with scheduledDate null.
+For generated Events, use the cyclical dayCount you compute below as the current position within the configured calendar year. For relative timing, calculate the ACTUAL target "Day #" within that annual cycle and wrap at the configured year length. Never output expressions like "Day N+7". Named/configured calendar dates are also accepted.
 
 CRITICAL RULES:
 - Seasonal events (spring festival, harvest festival, migration, seasonal ritual) ALWAYS get a scheduledDate — approximate relative to the current dayCount (e.g. "Day 14" for something happening in ~2 weeks).
@@ -546,250 +562,389 @@ export async function runBatchScan() {
         return false;
     }
 
-    const hasData = chatHasData(chatId);
-    // DIAGNOSTIC: Log what chatHasData found
-    try {
-        const { listCurrentChatKeys } = await import('../data/storage.js');
-        const keys = listCurrentChatKeys();
-        dlog(`[NWST BatchScan] DIAG: chatHasData=${hasData}, current chat NWST keys: [${keys.join(', ') || '(none)'}]`);
-    } catch (e) {
-        console.warn('[NWST BatchScan] DIAG logging failed:', e);
-    }
-    if (!isActiveBatchChat(chatId)) {
-        dlog('[NWST BatchScan] Active chat changed during startup; aborting stale batch scan.');
-        return false;
-    }
-
-    if (hasData) {
-        nwstToast('This chat already contains world data (possibly from an incomplete scan). Batch Scan cannot safely overwrite it. Review the saved sections; use their individual scan or regenerate controls to finish missing work.', 'warning');
-        return false;
-    }
-
-    showBatchScanLoading(true);
-    const finalizationWarnings = [];
-    let stopBatchReminder = () => {};
-
-    try {
-        const profile = resolveProfile('planningLLM');
-        if (!profile) {
-            throw new Error('No Planning LLM connection profile configured. Set one in Settings > Connection Profiles.');
-        }
-
-        // Get ALL messages — documented exception to visibility rule
-        const allMessages = getAllMessagesUnfiltered();
-        if (allMessages.length === 0) {
-            nwstToast('No chat messages found to scan.', 'warning');
-            showBatchScanLoading(false);
-            return false;
-        }
-
-        stopBatchReminder = startLongOperationToast({
-            initialMessage: 'Batch Scan started. Large chats can take a long time to process.',
-            stillRunningMessage: 'Batch Scan is still running. NWST is still working; large chats can take a while to process.',
-        });
-
-        // Get setting context — the authoritative source for date and world info
-        const settingContext = getSettingContext(chatId);
-
-        const maxContext = SillyTavern.getContext().maxContext || 8000;
-        const chunkSize = Math.floor(maxContext * 0.6);
-        const chunks = chunkMessages(allMessages, chunkSize);
-
-        dlog(`[NWST BatchScan] Processing ${allMessages.length} messages in ${chunks.length} chunks...`);
-
-        // ── Progressive structured state accumulation ──────────────
-        // Instead of raw concatenation, we build a structured accumulation
-        // that organizes findings by scene, with progressive state aggregation.
-        // The synthesis pass receives this structured context rather than raw text.
-        let accumulatedContext = '';
-
-        // Include setting context FIRST as authoritative anchor
-        if (settingContext) {
-            accumulatedContext += `=== SETTING CONTEXT (authoritative — use for date anchor and world details) ===\n${settingContext}\n\n`;
-        }
-
-        // Progressive state accumulation — tracks narrative elements across chunks
-        // so each chunk's LLM can build on the previous chunk's findings.
-        // State is extracted via simple heuristics from each chunk's LLM response
-        // and passed as prior context to subsequent chunks.
-        const stateAccumulator = {
-            dateTimeClues: [],
-            knownCharacters: new Set(),
-            locationsMentioned: new Set(),
-            worldConditions: [],
-            activeThreads: []
-        };
-
-        for (let i = 0; i < chunks.length; i++) {
-            // Compute actual message indices from the chunk content
-            const chunk = chunks[i];
-            const firstMsgIndex = allMessages.indexOf(chunk[0]);
-            const lastMsgIndex = allMessages.indexOf(chunk[chunk.length - 1]);
-            const startMsg = firstMsgIndex >= 0 ? firstMsgIndex + 1 : 1;
-            const endMsg = lastMsgIndex >= 0 ? lastMsgIndex + 1 : allMessages.length;
-
-            nwstToast(`Processing messages ${startMsg}–${endMsg}...`, 'info');
-
-            // Build progressive context for this chunk — includes what was
-            // found in PRIOR chunks so the LLM can refine rather than restart
-            let chunkContext = '';
-            if (i > 0) {
-                chunkContext += `== PRIOR STATE (from earlier chunks) ==\n`;
-                if (stateAccumulator.dateTimeClues.length > 0) {
-                    chunkContext += `Date/time clues so far: ${stateAccumulator.dateTimeClues.join('; ')}\n`;
-                }
-                if (stateAccumulator.knownCharacters.size > 0) {
-                    chunkContext += `Characters encountered: ${[...stateAccumulator.knownCharacters].join(', ')}\n`;
-                }
-                if (stateAccumulator.locationsMentioned.size > 0) {
-                    chunkContext += `Locations mentioned: ${[...stateAccumulator.locationsMentioned].join(', ')}\n`;
-                }
-                if (stateAccumulator.activeThreads.length > 0) {
-                    chunkContext += `Active threads: ${stateAccumulator.activeThreads.join('; ')}\n`;
-                }
-                chunkContext += `\nAnalyze this NEW chunk below, extending or revising the state above as needed.\n\n`;
-            }
-
-            const chunkText = formatChunkForLLM(chunk, i + 1, chunks.length, startMsg, endMsg, settingContext);
-            const fullUserPrompt = chunkContext + chunkText;
-
-            const messages = [
-                { role: 'system', content: BATCH_CHUNK_PROMPT },
-                { role: 'user', content: fullUserPrompt }
-            ];
-
-            const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-            if (!isActiveBatchChat(chatId)) {
-                dlog('[NWST BatchScan] Active chat changed during chunk analysis; aborting stale batch scan.');
-                return false;
-            }
-            if (typeof response !== 'string' || !response.trim()) {
-                throw new Error(`Batch chunk ${i + 1}/${chunks.length} returned no analysis. Retry the scan; incomplete history was not synthesized.`);
-            }
-            if (response) {
-                // Accumulate with structured scene headers
-                const sceneCount = detectChunkScenes(chunk).length;
-                accumulatedContext += `\n=== Chunk ${i + 1}/${chunks.length} (Messages ${startMsg}–${endMsg}, ~${sceneCount} scene(s)) ===\n${response}\n`;
-
-                // Extract and accumulate key state from response for next chunk's prior state
-                // Use simple heuristics: lines containing "Characters:", "Location:", "Date:", "Time:", "Thread:", "Condition:"
-                const lines = response.split('\n');
-                for (const line of lines) {
-                    const lower = line.trim().toLowerCase();
-                    if (lower.startsWith('characters:')) {
-                        const names = line.replace(/^Characters?:\s*/i, '').split(',').map(n => n.trim()).filter(Boolean);
-                        names.forEach(n => stateAccumulator.knownCharacters.add(n));
-                    }
-                    if (lower.startsWith('location:')) {
-                        const loc = line.replace(/^Location:\s*/i, '').trim();
-                        if (loc) stateAccumulator.locationsMentioned.add(loc);
-                    }
-                    if (lower.startsWith('date:') || lower.startsWith('time:')) {
-                        const clue = line.replace(/^(Date|Time):\s*/i, '').trim();
-                        if (clue && !stateAccumulator.dateTimeClues.includes(clue)) {
-                            stateAccumulator.dateTimeClues.push(clue);
-                        }
-                    }
-                    if (lower.startsWith('thread:')) {
-                        const thread = line.replace(/^Thread:\s*/i, '').trim();
-                        if (thread && !stateAccumulator.activeThreads.includes(thread)) {
-                            stateAccumulator.activeThreads.push(thread);
-                        }
-                    }
-                    if (lower.startsWith('condition:')) {
-                        const cond = line.replace(/^Condition:\s*/i, '').trim();
-                        if (cond && !stateAccumulator.worldConditions.includes(cond)) {
-                            stateAccumulator.worldConditions.push(cond);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Synthesize final structured results
-        nwstToast('Synthesizing world state from full analysis...', 'info');
-        const synthesized = await synthesizeBatchResults(chatId, profile, accumulatedContext, allMessages, settingContext);
-        if (!synthesized || !isActiveBatchChat(chatId)) {
-            dlog('[NWST BatchScan] Batch synthesis was cancelled or became stale.');
-            return false;
-        }
-
-        nwstToast('Core batch synthesis complete. Finalizing secrets and Hidden Intentions...', 'info');
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook');
-
-        // Run a dedicated secrets scan to pick up anything the synthesis pass missed.
-        try {
-            const { scanForSecrets } = await import('./secretScan.js');
-            const secretsAdded = await scanForSecrets(chatId);
-            if (secretsAdded > 0) {
-                dlog(`[NWST BatchScan] Secrets scan added ${secretsAdded} new secret(s).`);
-            }
-        } catch (e) {
-            console.warn('[NWST BatchScan] Secrets scan failed (non-fatal):', e);
-            finalizationWarnings.push('Secrets scan failed; retry the Secrets scan separately.');
-        }
-        if (!isActiveBatchChat(chatId)) {
-            dlog('[NWST BatchScan] Active chat changed after secret scan; suppressing stale completion actions.');
-            return false;
-        }
-
-        // Hidden Intentions is a separate character-reasoning pass, but Batch
-        // Scan owns its initial population. Build the live alias registry from
-        // the freshly synthesized events/communities/secrets, dirty every known
-        // character, and GENERATE additions for the highest-priority NPCs now.
-        // Automatic cadence/day advancement later maintain existing records and can discover newly grounded agency; Batch Scan still provides the initial broad seed.
-        try {
-            const { getHiddenIntentionsConfig } = await import('../settings.js');
-            if (getHiddenIntentionsConfig().enabled !== false) {
-                const { buildAliasRegistry } = await import('../data/aliasRegistry.js');
-                const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js?v=1.3.88');
-                const registry = buildAliasRegistry(chatId);
-                const actors = registry.allEntities()
-                    .filter(entity => (entity.kinds || []).includes('character'))
-                    .filter(entity => !(entity.kinds || []).includes('group') && !(entity.kinds || []).includes('user_pc'))
-                    .map(entity => entity.display || entity.canonical);
-                await markHiddenIntentionsDirty(chatId, actors, 'Full Batch Scan synthesized current character/world state.', { worldDirty: true });
-                const result = await runHiddenIntentionsGenerate({ trigger: 'batch_scan', expectedChatId: chatId });
-                dlog(`[NWST BatchScan] Hidden Intentions initial generation ${result?.ran ? `created ${result.created} record(s)` : 'skipped or produced no eligible generation'}.`);
-            }
-        } catch (e) {
-            console.warn('[NWST BatchScan] Hidden Intentions generation failed (non-fatal):', e);
-            finalizationWarnings.push('Hidden Intentions generation failed; retry Generate in Hidden Intentions.');
-        }
-        if (!isActiveBatchChat(chatId)) {
-            dlog('[NWST BatchScan] Active chat changed after Hidden Intentions scan; suppressing stale completion actions.');
-            return false;
-        }
-
-        // Notify the scanner that batch scan is done.
-        // If the scanner is in warmup phase, this transitions it to cadence
-        // immediately without requiring the warmup floor to be reached first.
-        try {
-            const { notifyBatchScanComplete } = await import('./scanner.js?v=1.3.88');
-            notifyBatchScanComplete();
-        } catch (e) { /* non-fatal — scanner may not be running */ }
-
-        if (finalizationWarnings.length) {
-            nwstToast(`Core batch data saved. ${finalizationWarnings.join(' ')}`, 'warning');
-        } else {
-            nwstToast('Batch scan complete.', 'success');
-        }
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook', 'settings');
+    const batchScope=captureChatScope(), batchEpoch=getStoryOperationEpoch(chatId);
+    const warnUncertain=()=>{
+        if(!isChatScopeActive(batchScope)||!initializationUncertain(batchScope.metadataRef))return false;
+        nwstToast('Initialization save result is uncertain. Reopen this chat before retrying; no additional initialization writes were attempted.','warning');
         return true;
+    };
+    if(warnUncertain())return false;
+    const ownsBatch=()=>isActiveBatchChat(chatId)&&isChatScopeActive(batchScope)&&!getActiveStoryOperation(chatId)&&getStoryOperationEpoch(chatId)===batchEpoch&&!initializationUncertain(batchScope.metadataRef);
+    const finalizationWarnings = [];
+    const initializationReport = { mode: 'batch', home: 'not reached', hiddenIntentions: 'not reached' };
+    let stopBatchReminder = () => {};
+    const loadingToken = Symbol("batch-loading");
+    let reader, boundary, journal, committing=false;
+    const startedPaused = isPaused(), startedEnabled = isEnabled();
+    try {
+        const outcome = await runInitialization({
+            mode: 'batch',
+            validate: ownsBatch,
+            ground: async lease => {
+                reader=captureRumorReader(chatId,{historical:true,validateContext:()=>lease.isCurrent() && isPaused() === startedPaused && isEnabled() === startedEnabled && (!boundary || boundary.validate()) && (committing||!journal||journal.matches())});
+                const hasData = chatHasData(chatId);
+                const scannerState = getChatData(chatId, 'scannerState');
+                const pending = getChatData(chatId, INITIALIZATION_KEY);
+                const resuming = pendingInitialization(pending);
+                const alreadyGrounded = scannerState?.groundingComplete === true ||
+                    (scannerState?.groundingComplete === undefined && scannerState?.scanPhase === 'cadence');
+                try {
+                    const { listCurrentChatKeys } = await import('../data/storage.js');
+                    dlog(`[NWST BatchScan] DIAG: chatHasData=${hasData}, current chat NWST keys: [${listCurrentChatKeys().join(', ') || '(none)'}]`);
+                } catch (e) { console.warn('[NWST BatchScan] DIAG logging failed:', e); }
+                lease.assertCurrent();
+                // Preserve the preexisting overwrite boundary.
+                if (alreadyGrounded || (hasData && !resuming)) {
+                    nwstToast('This chat already contains world data (possibly from an incomplete scan). Batch Scan cannot safely overwrite it. Review the saved sections; use their individual scan or regenerate controls to finish missing work.', 'warning');
+                    return false;
+                }
+                lease.assertCurrent();
+                reader.assert();
+                batchLoadingOwner = loadingToken;
+                showBatchScanLoading(true);
+                const profile = resolveProfile('planningLLM');
+
+                // Get ALL messages — documented exception to visibility rule
+                const live=getAllMessagesUnfiltered();
+                if(initializationUncertain(batchScope.metadataRef))throw Error('Initialization save uncertain; reopen the chat first.');
+                if(resuming&&!recoverableBoundary(pending,'batch',batchScope,live)){
+                    nwstToast('Recovery held: the saved initialization belongs to another mode or the analyzed history changed. No data overwritten.', 'warning');return false;
+                }
+                boundary = captureInitializationBoundary(resuming?live.slice(0,pending.end):live, getAllMessagesUnfiltered);
+                const allMessages = boundary.messages;
+                if (allMessages.length === 0) {
+                    nwstToast('No chat messages found to scan.', 'warning');
+                    return false;
+                }
+
+                stopBatchReminder = startLongOperationToast({
+                    initialMessage: 'Batch Scan started. Large chats can take a long time to process.',
+                    stillRunningMessage: 'Batch Scan is still running. NWST is still working; large chats can take a while to process.',
+                });
+
+                journal=makeInitializationJournal({chatId,mode:'batch',scope:batchScope,boundary,start:0,read:getChatData,write:setChatData,valid:reader.validate,source:()=>initializationSources(chatId,getChatData)});
+                const applySaved=async()=>{
+                    // The privacy classification receipt precedes all public
+                    // candidates. A resumed core does not call the model again
+                    // merely to reclassify already durable Secrets.
+                    if(!await journal.step('secrets',async()=>{
+                        const before=initializationPublicSource(chatId);
+                        if(!await prepareInitializationSecrets(chatId,allMessages,reader.validate)||before!==initializationPublicSource(chatId))return false;
+                        return {publicFingerprint:fingerprint(before)};
+                    }))return false;
+                    return journal.step('core',async ({recovering})=>applyBatchResults(chatId,JSON.parse(JSON.stringify(journal.record.synthesis)),reader,{messages:allMessages,secretsPrepared:true,initializationReport,checkpoint:true,recovering:recovering||journal.resumed||journal.record.steps.secrets?.detail?.publicFingerprint!==fingerprint(initializationPublicSource(chatId))}));
+                };
+                if(journal.record.synthesis){
+                    if(!await applySaved())return false;
+                    return true;
+                }
+                if (!profile) throw new Error('No Planning LLM connection profile configured. Set one in Settings > Connection Profiles.');
+                // Get setting context — the authoritative source for date and world info
+                const settingContext = getSettingContext(chatId);
+
+                const maxContext = SillyTavern.getContext().maxContext || 8000;
+                const chunkSize = Math.floor(maxContext * 0.6);
+                const chunks = chunkMessages(allMessages, chunkSize);
+
+                dlog(`[NWST BatchScan] Processing ${allMessages.length} messages in ${chunks.length} chunks...`);
+
+                // ── Progressive structured state accumulation ──────────────
+                // Instead of raw concatenation, we build a structured accumulation
+                // that organizes findings by scene, with progressive state aggregation.
+                // The synthesis pass receives this structured context rather than raw text.
+                let accumulatedContext = '';
+
+                // Include setting context FIRST as authoritative anchor
+                if (settingContext) {
+                    accumulatedContext += `=== SETTING CONTEXT (authoritative — use for date anchor and world details) ===\n${settingContext}\n\n`;
+                }
+
+                // Progressive state accumulation — tracks narrative elements across chunks
+                // so each chunk's LLM can build on the previous chunk's findings.
+                // State is extracted via simple heuristics from each chunk's LLM response
+                // and passed as prior context to subsequent chunks.
+                const stateAccumulator = {
+                    dateTimeClues: [],
+                    knownCharacters: new Set(),
+                    locationsMentioned: new Set(),
+                    worldConditions: [],
+                    activeThreads: []
+                };
+
+                for (let i = 0; i < chunks.length; i++) {
+                    // Compute actual message indices from the chunk content
+                    const chunk = chunks[i];
+                    const firstMsgIndex = allMessages.indexOf(chunk[0]);
+                    const lastMsgIndex = allMessages.indexOf(chunk[chunk.length - 1]);
+                    const startMsg = firstMsgIndex >= 0 ? firstMsgIndex + 1 : 1;
+                    const endMsg = lastMsgIndex >= 0 ? lastMsgIndex + 1 : allMessages.length;
+
+                    nwstToast(`Processing messages ${startMsg}–${endMsg}...`, 'info');
+
+                    // Build progressive context for this chunk — includes what was
+                    // found in PRIOR chunks so the LLM can refine rather than restart
+                    let chunkContext = '';
+                    if (i > 0) {
+                        chunkContext += `== PRIOR STATE (from earlier chunks) ==\n`;
+                        if (stateAccumulator.dateTimeClues.length > 0) {
+                            chunkContext += `Date/time clues so far: ${stateAccumulator.dateTimeClues.join('; ')}\n`;
+                        }
+                        if (stateAccumulator.knownCharacters.size > 0) {
+                            chunkContext += `Characters encountered: ${[...stateAccumulator.knownCharacters].join(', ')}\n`;
+                        }
+                        if (stateAccumulator.locationsMentioned.size > 0) {
+                            chunkContext += `Locations mentioned: ${[...stateAccumulator.locationsMentioned].join(', ')}\n`;
+                        }
+                        if (stateAccumulator.activeThreads.length > 0) {
+                            chunkContext += `Active threads: ${stateAccumulator.activeThreads.join('; ')}\n`;
+                        }
+                        chunkContext += `\nAnalyze this NEW chunk below, extending or revising the state above as needed.\n\n`;
+                    }
+
+                    const chunkText = formatChunkForLLM(chunk, i + 1, chunks.length, startMsg, endMsg, settingContext);
+                    const fullUserPrompt = chunkContext + chunkText;
+
+                    const messages = [
+                        { role: 'system', content: BATCH_CHUNK_PROMPT },
+                        { role: 'user', content: fullUserPrompt+reader.prompt(fullUserPrompt) }
+                    ];
+
+                    const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend: reader.validate });
+                    if (!reader.validate() || !isActiveBatchChat(chatId)) {
+                        dlog('[NWST BatchScan] Active chat changed during chunk analysis; aborting stale batch scan.');
+                        return false;
+                    }
+                    if (typeof response !== 'string' || !response.trim()) {
+                        throw new Error(`Batch chunk ${i + 1}/${chunks.length} returned no analysis. Retry the scan; incomplete history was not synthesized.`);
+                    }
+                    if (response) {
+                        // Accumulate with structured scene headers
+                        const sceneCount = detectChunkScenes(chunk).length;
+                        accumulatedContext += `\n=== Chunk ${i + 1}/${chunks.length} (Messages ${startMsg}–${endMsg}, ~${sceneCount} scene(s)) ===\n${response}\n`;
+
+                        // Extract and accumulate key state from response for next chunk's prior state
+                        // Use simple heuristics: lines containing "Characters:", "Location:", "Date:", "Time:", "Thread:", "Condition:"
+                        const lines = response.split('\n');
+                        for (const line of lines) {
+                            const lower = line.trim().toLowerCase();
+                            if (lower.startsWith('characters:')) {
+                                const names = line.replace(/^Characters?:\s*/i, '').split(',').map(n => n.trim()).filter(Boolean);
+                                names.forEach(n => stateAccumulator.knownCharacters.add(n));
+                            }
+                            if (lower.startsWith('location:')) {
+                                const loc = line.replace(/^Location:\s*/i, '').trim();
+                                if (loc) stateAccumulator.locationsMentioned.add(loc);
+                            }
+                            if (lower.startsWith('date:') || lower.startsWith('time:')) {
+                                const clue = line.replace(/^(Date|Time):\s*/i, '').trim();
+                                if (clue && !stateAccumulator.dateTimeClues.includes(clue)) {
+                                    stateAccumulator.dateTimeClues.push(clue);
+                                }
+                            }
+                            if (lower.startsWith('thread:')) {
+                                const thread = line.replace(/^Thread:\s*/i, '').trim();
+                                if (thread && !stateAccumulator.activeThreads.includes(thread)) {
+                                    stateAccumulator.activeThreads.push(thread);
+                                }
+                            }
+                            if (lower.startsWith('condition:')) {
+                                const cond = line.replace(/^Condition:\s*/i, '').trim();
+                                if (cond && !stateAccumulator.worldConditions.includes(cond)) {
+                                    stateAccumulator.worldConditions.push(cond);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Synthesize final structured results
+                nwstToast('Synthesizing world state from full analysis...', 'info');
+                reader.assert();
+                const synthesized = await synthesizeBatchResults(chatId, profile, accumulatedContext, allMessages, settingContext, reader, initializationReport, async result=>{
+                    await journal.begin();
+                    await journal.store('synthesis',result);
+                    return applySaved();
+                });
+                if (!synthesized || !reader.validate() || !isActiveBatchChat(chatId)) {
+                    dlog('[NWST BatchScan] Batch synthesis was cancelled or became stale.');
+                    return false;
+                }
+
+                return true;
+            },
+            finalize: async lease => {
+                lease.assertCurrent();
+                reader.assert();
+                nwstToast('Core batch synthesis complete. Finalizing secrets and Hidden Intentions...', 'info');
+                if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook');
+
+                // Each finalized stage gets its own durable receipt. Reopen
+                // resumes only the first missing stage at the captured boundary.
+                reader.assert();
+                if(!await journal.step('characters',()=>initializeCharactersFromNarrative(chatId,boundary.messages,reader.validate)))return false;
+                if(!await journal.step('home',async ()=>{
+                    const ok=await initializeHomeWeather(chatId,reader,{fillOnly:true,report:initializationReport});
+                    initializationReport.home=ok?'complete':'deferred';
+                    return {...initializationReport,deferred:!ok};
+                },{optional:true}))return false;
+                const homeStep=journal.record.steps.home;
+                if(homeStep?.detail)Object.assign(initializationReport,homeStep.detail);
+                if(homeStep?.status==='deferred')initializationReport.home='deferred';
+                reader.assert();
+
+                const finalizationProfile=JSON.stringify(getChatData(chatId,'settingContextProfiles'));
+                // Hidden Intentions is a separate character-reasoning pass, but Batch
+                // Scan owns its initial population. Build the live alias registry from
+                // the freshly synthesized events/communities/secrets, dirty every known
+                // character, and GENERATE additions for the highest-priority NPCs now.
+                // Automatic cadence/day advancement later maintain existing records and can discover newly grounded agency; Batch Scan still provides the initial broad seed.
+                await journal.step('hiddenIntentions',async ({interrupted})=>{
+                if(interrupted)return false; // uncertain partial generation: user may review and retry Generate directly
+                try {
+                    const { getHiddenIntentionsConfig } = await import('../settings.js');
+                    lease.assertCurrent();
+                    if (getHiddenIntentionsConfig().enabled !== false) {
+                        const { buildAliasRegistry } = await import('../data/aliasRegistry.js');
+                        const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js?v=1.3.92');
+                        lease.assertCurrent();
+                        reader.assert();
+                        const registry = buildAliasRegistry(chatId);
+                        const actors = registry.allEntities()
+                            .filter(entity => (entity.kinds || []).includes('character'))
+                            .filter(entity => !(entity.kinds || []).includes('group') && !(entity.kinds || []).includes('user_pc'))
+                            .map(entity => entity.display || entity.canonical);
+                        await markHiddenIntentionsDirty(chatId, actors, 'Full Batch Scan synthesized current character/world state.', { worldDirty: true });
+                        lease.assertCurrent();
+                        reader.assert();
+                        const result = await runHiddenIntentionsGenerate({ trigger: 'batch_scan', expectedChatId: chatId, throwOnFailure: true });
+                        initializationReport.hiddenIntentions = result?.ran ? 'generation ran' : 'skipped: no eligible generation';
+                        dlog(`[NWST BatchScan] Hidden Intentions initial generation ${result?.ran ? `created ${result.created} record(s)` : 'skipped or produced no eligible generation'}.`);
+                    } else initializationReport.hiddenIntentions = 'disabled';
+                } catch (e) {
+                    initializationReport.hiddenIntentions = 'deferred: generation failed';
+                    console.warn('[NWST BatchScan] Hidden Intentions generation failed (non-fatal):', e);
+                    return false;
+                }
+                return {hiddenIntentions:initializationReport.hiddenIntentions};
+                },{optional:true});
+                const hiStep=journal.record.steps.hiddenIntentions;
+                if(hiStep?.detail)Object.assign(initializationReport,hiStep.detail);
+                if(hiStep?.status==='deferred'){initializationReport.hiddenIntentions='deferred: generation failed';finalizationWarnings.push('Hidden Intentions generation failed; retry Generate in Hidden Intentions.');}
+                if (!reader.validate() || !ownsBatch() || JSON.stringify(getChatData(chatId,'settingContextProfiles'))!==finalizationProfile) {
+                    dlog('[NWST BatchScan] Active chat or story changed after Hidden Intentions scan; suppressing stale completion actions.');
+                    return false;
+                }
+
+                if(!await journal.step('snapshot',()=>saveInitializationSnapshot(chatId,'batch_scan',boundary.end,reader.validate)))return false;
+                // Rumor Mill is not an initialization stage. Its independent
+                // manual/day-boundary maintenance remains unchanged.
+                return true;
+            },
+            complete: async lease => {
+                // Notify the scanner that batch scan is done.
+                // If the scanner is in warmup phase, this transitions it to cadence
+                // immediately without requiring the warmup floor to be reached first.
+                const { notifyBatchScanComplete } = await import('./scanner.js?v=1.3.92');
+                lease.assertCurrent();
+                reader.assert();
+                committing=true;
+                if (!await notifyBatchScanComplete(boundary.end, lease.token, reader.validate, {expected:journal.record,completed:journal.completed(initializationReport)})) return false;
+
+                if (initializationReport.home === 'deferred') finalizationWarnings.push('Home weather or moon setup incomplete; retry using Home regeneration controls.');
+                dlog('[NWST Initialization] Completed stages:', {...initializationReport, excluded: 'Starting Date assignment, Rumor Mill generation, Severe Weather rolls, ART, optional configuration'});
+                if (finalizationWarnings.length) {
+                    nwstToast(`Core batch data saved. ${finalizationWarnings.join(' ')}`, 'warning');
+                } else {
+                    nwstToast('Batch scan complete.', 'success');
+                }
+                if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook', 'settings');
+                return true;
+            }
+        });
+        if(warnUncertain())return false;
+        if (outcome.status === 'busy') nwstToast('An initialization scan is already running.', 'info');
+        else if (outcome.status !== 'complete' && ownsBatch() && boundary) {
+            nwstToast(chatHasData(chatId)
+                ? 'Batch initialization did not complete. Saved sections may be partial; run Batch Scan again to resume the recorded stages. Cadence was not advanced.'
+                : 'Batch initialization did not complete. History or scan settings may have changed; retry Batch Scan.', 'warning');
+        }
+        return outcome.status === 'complete';
 
     } catch (err) {
         console.error('[NWST BatchScan] Failed:', err);
-        if (isActiveBatchChat(chatId)) {
+        if(warnUncertain())return false;
+        else if (ownsBatch()) {
             const partial = chatHasData(chatId);
             nwstToast(partial
-                ? 'Batch Scan stopped after saving partial data. Review Current Day, Events, Notebook and Communities. Use individual scan/regenerate controls for missing sections; export a backup before resetting anything. Details are in the console.'
+                ? 'Batch Scan stopped after saving partial data. Review Current Day, Events, Notebook and Communities. Run Batch Scan again to resume the recorded stages; existing saved records are retained. Details are in the console.'
                 : 'Batch Scan failed before world data was saved. You can retry the scan. Details are in the console.', 'error');
         }
         return false;
     } finally {
         stopBatchReminder();
-        showBatchScanLoading(false);
+        if (batchLoadingOwner === loadingToken) {
+            batchLoadingOwner = null;
+            showBatchScanLoading(false);
+        }
     }
+}
+
+// Explicit optional repair. Never re-analyze, replay core writes, change
+// cadence markers, or regenerate an already-complete optional stage.
+export async function retryDeferredInitialization(){
+    const chatId=getChatId(),scope=captureChatScope(),epoch=getStoryOperationEpoch(chatId);
+    const original=getChatData(chatId,INITIALIZATION_KEY);
+    if(!scope)return false;
+    if(initializationUncertain(scope.metadataRef)){
+        nwstToast('Initialization save result is uncertain. Reopen this chat before retrying.','warning');
+        return false;
+    }
+    if(original?.status!=='complete')return false;
+    const report={...original.report},steps={...original.steps};
+    const home=report.home==='deferred';
+    const hi=original.mode==='batch'&&String(report.hiddenIntentions||'').startsWith('deferred');
+    if(!home&&!hi){nwstToast('No deferred initialization operation.','info');return false;}
+    let committed=null;
+    const valid=()=>isChatScopeActive(scope)&&getStoryOperationEpoch(chatId)===epoch&&!getActiveStoryOperation(chatId)&&!initializationUncertain(scope.metadataRef)&&JSON.stringify(getChatData(chatId,INITIALIZATION_KEY))===JSON.stringify(committed??original);
+    try{
+        const outcome=await runInitialization({mode:original.mode,validate:valid,ground:async lease=>{
+            const reader=captureRumorReader(chatId,{historical:true,validateContext:()=>lease.isCurrent()&&valid()});
+            if(home){
+                const ok=await initializeHomeWeather(chatId,reader,{fillOnly:true,report});
+                report.home=ok?'complete':'deferred';steps.home={status:ok?'done':'deferred'};
+            }
+            reader.assert();
+            if(hi){
+                const {getHiddenIntentionsConfig}=await import('../settings.js');
+                if(getHiddenIntentionsConfig().enabled!==false){
+                    try{
+                        const {runHiddenIntentionsGenerate}=await import('./hiddenIntentions.js?v=1.3.92');
+                        reader.assert();
+                        const out=await runHiddenIntentionsGenerate({trigger:'manual_generate',expectedChatId:chatId,throwOnFailure:true});
+                        report.hiddenIntentions=out?.ran?'generation ran':'skipped: no eligible generation';steps.hiddenIntentions={status:'done'};
+                    }catch(e){report.hiddenIntentions='deferred: generation failed';steps.hiddenIntentions={status:'deferred'};}
+                }else{report.hiddenIntentions='disabled';steps.hiddenIntentions={status:'skipped'};}
+            }
+            return valid();
+        },complete:async lease=>{
+            // Updating the journal ends its original CAS predicate; native
+            // completion is the authority, not the coordinator post-save read.
+            lease.assertCurrent();
+            report.deferred=report.home==='deferred'||String(report.hiddenIntentions||'').startsWith('deferred');
+            const next={...original,report,steps,optionalRetryAt:Date.now()};
+            await setChatData(chatId,INITIALIZATION_KEY,next,()=>lease.isCurrent()&&valid());
+            committed=next;
+            return true;
+        }});
+        if(!isChatScopeActive(scope)||initializationUncertain(scope.metadataRef))return false;
+        const current=getChatData(chatId,INITIALIZATION_KEY);
+        const saved=outcome.status==='complete'&&committed!==null&&JSON.stringify(current)===JSON.stringify(committed);
+        if(saved){
+            const deferred=report.home==='deferred'||String(report.hiddenIntentions||'').startsWith('deferred');
+            nwstToast(deferred?'Optional repair incomplete; core initialization remains saved.':'Deferred initialization operations reviewed.','info');
+        }
+        return !!saved;
+    }catch(err){console.warn('[NWST Initialization] Optional repair held:',err);return false;}
 }
 
 // ── Message access (reads full narrative history, excluding utility output) ─
@@ -1053,15 +1208,15 @@ function formatChunkForLLM(chunk, chunkNum, totalChunks, startMsg, endMsg, setti
 
 // ── Final Synthesis ───────────────────────────────────────────────────────
 
-async function synthesizeBatchResults(chatId, profile, accumulatedContext, allMessages, settingContext) {
+async function synthesizeBatchResults(chatId, profile, accumulatedContext, allMessages, settingContext, reader, initializationReport, applyResult) {
     const synthesisPrompt = buildSynthesisPrompt(chatId, accumulatedContext, allMessages.length, settingContext);
 
     const messages = [
         { role: 'system', content: BATCH_SYNTHESIS_SYSTEM_PROMPT },
-        { role: 'user', content: synthesisPrompt }
+        { role: 'user', content: synthesisPrompt+reader.prompt(synthesisPrompt) }
     ];
 
-    const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.BULK });
+    const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.BULK, validateBeforeSend: reader.validate });
     if (!isActiveBatchChat(chatId)) {
         dlog('[NWST BatchScan] Discarded stale synthesis result because the active chat changed.');
         return false;
@@ -1074,7 +1229,9 @@ async function synthesizeBatchResults(chatId, profile, accumulatedContext, allMe
 
     const result = parseBatchSynthesis(response);
     if (result) {
-        return await applyBatchResults(chatId, result);
+        reader.assert();
+        if(chatHasData(chatId))throw new Error('World data was created during Batch Scan; refusing to overwrite it.');
+        return await (applyResult?applyResult(result):applyBatchResults(chatId, result, reader, {messages: allMessages, initializationReport}));
     }
 
     nwstToast('Could not parse batch scan results. The LLM may have returned an invalid format.', 'error');
@@ -1193,7 +1350,7 @@ function buildSynthesisPrompt(chatId, accumulatedContext, messageCount, settingC
     prompt += `    * Example (supernatural): "Strange lights have been reported along the ley line convergence"\n\n`;
     prompt += `  EVENT COUNT LIMITS PER CATEGORY: max 5 WORLD events per ordinary tier, max 5 GENERATED NPC events per ordinary tier. DETECTED NPC events (explicitly stated plans) have NO cap.\n`;
     prompt += `  PERSISTENT EVENTS are a separate sparse category for durable ongoing pressures/states that should remain active until a concrete textual condition is explicitly shown in future narrative. Propose at most 1-2 strong Persistent events in this batch (hard tracker cap: 3 active). Do NOT use Persistent for appointments, one-time plans, current activities, ordinary unresolved questions, or anything that should age with the calendar. Every Persistent event MUST include one concise observable resolutionCondition and MUST omit scheduledDate. If nothing clearly merits persistence, propose none.\n`;
-    prompt += `  scheduledDate — REQUIRED for seasonal/relative-timing events. Use a configured month/date when known, or calculate the actual target cyclical "Day #" from dayCount. Never emit arithmetic placeholders such as "Day N+14". Omit only for genuinely vague events.\n\n`;
+    prompt += `  scheduledDate — REQUIRED for GENERATED seasonal/relative-timing events; detected plans use temporalEvidence instead. Use a configured month/date when known, or calculate the actual target cyclical "Day #" from dayCount. Never emit arithmetic placeholders such as "Day N+14". Omit only for genuinely vague events.\n\n`;
     prompt += `  CRITICAL — SEED GENEROUSLY: This is the INITIAL batch scan. The tracker should start with a robust set of ordinary events so the world feels alive. Aim for roughly 12-20 ordinary events across immediate/week/month/undetermined, plus 0-2 Persistent events only when strongly justified. Distribute world events across multiple ordinary tiers — immediate (today/tomorrow), week (within the rolling seven-day horizon after the immediate window), month (later in the current calendar month), undetermined (narratively timed: no fixed schedule; the roleplaying model may introduce it whenever pacing and character logic make it appropriate).\n\n`;
     prompt += `  CRITICAL — USER CHARACTER BOUNDARY: NEVER create events about the user character's personal/mundane actions.\n`;
     prompt += `  Events must describe what the WORLD, NPCs, and natural/societal forces are doing — not what the user character will do.\n\n`;
@@ -1234,8 +1391,12 @@ function buildSynthesisPrompt(chatId, accumulatedContext, messageCount, settingC
       "title": "FORWARD-FACING only. Ask: did this already happen in chat? If YES → DELETE it.",
       "description": "What is PROJECTED to happen NEXT. Future tense. NEVER a past-tense recap of chat content.",
       "tier": "immediate|week|month|undetermined|persistent",
+      "npcOrigin": "detected only with exact futureEvidence supporting the named actor and specific action; otherwise generated",
+      "futureEvidence": "Verbatim action clause within full semanticAuthority proposition",
+      "semanticAuthority": {"proposition":"","actor":"","actuality":"asserted|conditional|question|conjecture|denial|hypothetical|unresolved","frame":"present|dated|relative_past|absolute_target|unresolved","frameEvidence":""},
+      "temporalEvidence": {"expression":"exact timing clause","kind":"relative|calendar|explicit|window|conditional|unresolved"},
       "isNPC": "true if NPC-driven (character struggles, relationships, backstory, decisions — NPC name appears in title/description), false if world/player-facing (factions, festivals, environment, rumors)",
-      "scheduledDate": "REQUIRED when timing is clear for ordinary timed events. Use the configured month/date or calculate the actual target cyclical 'Day #' from dayCount, wrapping at the configured year length. NEVER output arithmetic placeholders like 'Day N+1'. OMIT for vague/uncertain timing and ALWAYS omit for persistent.",
+      "scheduledDate": "REQUIRED when timing is clear for generated ordinary timed events; null for detected plans. Use the configured month/date or calculate the actual target cyclical 'Day #' from dayCount, wrapping at the configured year length. NEVER output arithmetic placeholders like 'Day N+1'. OMIT for vague/uncertain timing and ALWAYS omit for persistent.",
       "resolutionCondition": "REQUIRED only when tier is persistent: one concrete, observable narrative condition whose explicit occurrence resolves the ongoing state. OMIT/null for all other tiers.",
       "participants": ["CharacterName1", "CharacterName2"]
     }
@@ -1320,16 +1481,310 @@ function parseBatchSynthesis(response) {
 
 // ── Apply batch results to storage ────────────────────────────────────────
 
-async function applyBatchResults(chatId, result) {
+// Shared by historical synthesis and bounded automatic initialization.
+export async function applyInitializationCurrentDay(chatId, currentDay, reader, { fillOnly = false } = {}) {
+    if (!currentDay || typeof currentDay !== 'object' || Array.isArray(currentDay)) return false;
+    const rawDayCount=currentDay.dayCount;
+    const result={currentDay:{...currentDay}};
+    const { replaceCurrentDay, getCurrentDay } = await import('../data/worldState.js');
+    const oldDay=getCurrentDay(chatId)||{};
+    const dmy=configuredDateFormatDMY();
+    const sourceSignature=()=>JSON.stringify([configuredDateFormatDMY(),getCurrentDay(chatId)||{},getCalendarConfig(chatId),getSeasonConfig(chatId),getStartDate(chatId),getEraPin(chatId),getChatData(chatId,'ambientRiskState'),getChatData(chatId,'ambientRiskControls')]);
+    const sourceBaseline=sourceSignature();
+    const sourceValid=()=>reader.validate()&&sourceSignature()===sourceBaseline;
+    const oldChronology = Boolean(oldDay.dateDisplay || oldDay.dayCount > 0 || oldDay.elapsedStoryDays > 0);
+    const oldFields = ['dateDisplay','dateSub','season','weatherToday','flora','fauna','spiritualClimate'];
+    // Whitelist model output: chronology and moon state are code-owned.
+    result.currentDay = Object.fromEntries(oldFields.filter(k=>typeof result.currentDay[k]==='string').map(k=>[k,result.currentDay[k]]));
+    if (rawDayCount !== undefined) result.currentDay.dayCount=rawDayCount;
+    if (fillOnly) for (const k of oldFields) if (oldDay[k]) result.currentDay[k]=oldDay[k];
+    for(const field of ['weatherToday','flora','fauna','spiritualClimate','season']){
+        if(typeof result.currentDay[field]==='string') result.currentDay[field]=protectReplacement(reader,result.currentDay[field],oldDay[field]||'');
+    }
+
+    // ── Post-process dateDisplay ──────────────────────────────
+    // If the LLM put sub-date information after a pipe, split it out. Storage
+    // normalization later removes any accidental city/country setting label.
+    // split it into dateDisplay and dateSub. Also ensure day-of-week is present.
+    if (result.currentDay.dateDisplay && typeof result.currentDay.dateDisplay === 'string') {
+        const pipeIdx = result.currentDay.dateDisplay.indexOf('|');
+        if (pipeIdx !== -1) {
+            const before = result.currentDay.dateDisplay.substring(0, pipeIdx).trim();
+            const after = result.currentDay.dateDisplay.substring(pipeIdx + 1).trim();
+            result.currentDay.dateDisplay = before;
+            if (!result.currentDay.dateSub || result.currentDay.dateSub.trim() === '') {
+                result.currentDay.dateSub = after;
+                dlog(`[NWST BatchScan] Extracted dateSub from dateDisplay pipe: "${result.currentDay.dateSub}"`);
+            }
+        }
+    }
+
+    // ── dayCount computation (CRITICAL — ALWAYS override from dateDisplay) ──
+    // computeDayOfYearFromDate() parses a Gregorian month-day-year from
+    // dateDisplay (even with day-of-week prefix like "Thursday, October 17th, 2024").
+    // When a parseable date exists, the computed day-of-year is ALWAYS more
+    // reliable than whatever the LLM guessed. Override unconditionally.
+    const calCfgForCurrentDate = getCalendarConfig(chatId);
+    const parsedCurrentDate = parseCurrentCalendarDate(
+        result.currentDay.dateDisplay || '',
+        result.currentDay.dateSub || '',
+        calCfgForCurrentDate,
+        dmy
+    );
+    const reportConflict = () => {
+        nwstToast('Current Day chronology is incompatible with existing data or the configured date format. Review the date before initialization retries.', 'warning');
+        return false;
+    };
+    const proposedDate = result.currentDay.dateDisplay || '';
+    if (isNumericCalendarDisplay(proposedDate) && !parsedCurrentDate) return reportConflict();
+    // A known day-of-year is not a known date. Fill a missing display only
+    // when the candidate agrees with the existing numeric coordinate.
+    const existingAnchor = getStartDate(chatId);
+    const hasKnownCounter = Number(oldDay.dayCount) > 0;
+    if (fillOnly && !oldDay.dateDisplay && proposedDate) {
+        const knownYear=extractYearFromText(oldDay.dateSub || '');
+        if (parsedCurrentDate && Number.isInteger(knownYear) && parsedCurrentDate.year!==knownYear) return reportConflict();
+        if (hasKnownCounter && (!parsedCurrentDate || dayOfYearFor(parsedCurrentDate,calCfgForCurrentDate) !== Number(oldDay.dayCount))) return reportConflict();
+        if (existingAnchor && parsedCurrentDate) {
+            const elapsed = daysBetweenCalendarDates(existingAnchor,parsedCurrentDate,calCfgForCurrentDate);
+            if (!Number.isInteger(elapsed) || elapsed < 0 || (oldDay.elapsedStoryDays > 0 && elapsed !== oldDay.elapsedStoryDays)) return reportConflict();
+        }
+    }
+    // A missing era/year can complete an existing display, but must not turn
+    // a previously unresolved manual date into a conflicting calendar tuple.
+    if (fillOnly && oldDay.dateDisplay && !oldDay.dateSub && parsedCurrentDate &&
+        !parseCurrentCalendarDate(oldDay.dateDisplay,'',calCfgForCurrentDate,dmy) &&
+        hasKnownCounter && dayOfYearFor(parsedCurrentDate,calCfgForCurrentDate)!==Number(oldDay.dayCount)) return reportConflict();
+    const computedDayCount = parsedCurrentDate
+        ? dayOfYearFor(parsedCurrentDate, calCfgForCurrentDate)
+        : computeDayOfYearFromDate(result.currentDay.dateDisplay, calCfgForCurrentDate);
+    if (computedDayCount && computedDayCount > 0) {
+        const oldVal = result.currentDay.dayCount;
+        result.currentDay.dayCount = computedDayCount;
+        dlog(`[NWST BatchScan] dayCount SET from dateDisplay: ${oldVal ?? 'none'} → ${computedDayCount} (from "${result.currentDay.dateDisplay}")`);
+    } else {
+        // Normalize dayCount to integer (LLM may output string, null, etc.)
+        const rawDayCount = result.currentDay.dayCount;
+        let parsedDayCount = (typeof rawDayCount === 'number' && !Number.isNaN(rawDayCount))
+            ? Math.floor(rawDayCount)
+            : (typeof rawDayCount === 'string' ? parseInt(rawDayCount, 10) : NaN);
+        if (!Number.isSafeInteger(parsedDayCount) || parsedDayCount <= 0 || parsedDayCount > yearLengthFor(calCfgForCurrentDate, extractYearFromText(result.currentDay.dateDisplay||'') || extractYearFromText(result.currentDay.dateSub||'') || 1)) {
+            // No parseable date and no valid dayCount from LLM — fallback to existing storage or default
+            const { getCurrentDay } = await import('../data/worldState.js');
+            const existingDay = getCurrentDay(chatId);
+            if (existingDay?.dayCount && existingDay.dayCount > 0) {
+                result.currentDay.dayCount = existingDay.dayCount;
+                dlog(`[NWST BatchScan] Preserved existing dayCount: ${result.currentDay.dayCount}`);
+            } else {
+                result.currentDay.dayCount = 1;
+                dlog(`[NWST BatchScan] Set default dayCount: 1`);
+            }
+        }
+        else {
+            result.currentDay.dayCount = parsedDayCount;
+        }
+    }
+
+    // ── Normalize season ──────────────────────────────────────
+    // Strip verbose descriptions (e.g. "Spring — the chill of autumn lingers") to prevent
+    // substring matching in getMoonPhenomena() which does season.includes('autumn').
+    if (result.currentDay.season && typeof result.currentDay.season === 'string') {
+        const seasonText = result.currentDay.season.trim();
+        if (seasonText.split(' ').length > 3 || /[,;.—]/.test(seasonText)) {
+            const seasonWords = ['spring', 'summer', 'autumn', 'fall', 'winter'];
+            const lower = seasonText.toLowerCase();
+            const foundSeason = seasonWords.find(sw => {
+                const regex = new RegExp(`\\b${sw}\\b`, 'i');
+                return regex.test(lower);
+            });
+            if (foundSeason) {
+                result.currentDay.season = foundSeason.charAt(0).toUpperCase() + foundSeason.slice(1);
+                dlog(`[NWST BatchScan] Normalized season from verbose description to "${result.currentDay.season}"`);
+            } else {
+                const firstSentence = seasonText.split(/[.\n;]/)[0].trim();
+                result.currentDay.season = firstSentence;
+                dlog(`[NWST BatchScan] Trimmed season to first segment: "${result.currentDay.season.substring(0, 60)}"`);
+            }
+        }
+    }
+
+    // ── Override season with configured value ────────────────────
+    // When the seasonal engine is active (mode 'auto' or 'static'), the
+    // computed season OVERRIDES whatever the LLM wrote for the season field
+    // (after basic normalization). The LLM writes evocative prose *about*
+    // that season — the engine is the authority. This ensures custom season
+    // names (e.g. "Haru 春") appear in the Current Day display instead of
+    // the LLM's default English name (e.g. "Spring").
+    // ── Starting Date + elapsed story duration ────────────────────
+    // Starting Date is the story-duration baseline, not the calendar clock.
+    // If the scan already produced a parseable current date, keep it. If no
+    // current date can be parsed and the player supplied a Starting Date,
+    // use that Starting Date as the initial current date. elapsedStoryDays
+    // begins at 0 on the Starting Date and is derived from configured
+    // calendar arithmetic when the current date is later.
+    {
+        const calCfg = getCalendarConfig(chatId);
+        const userAnchor = getStartDate(chatId);
+        let currentParsed = parseCurrentCalendarDate(
+            result.currentDay.dateDisplay || '',
+            result.currentDay.dateSub || '',
+            calCfg,
+            dmy
+        );
+
+        if (userAnchor) {
+            if (!currentParsed) {
+                try {
+                    const anchorDayCount = dayOfYearFor(userAnchor, calCfg);
+                    if (fillOnly && hasKnownCounter && Number(oldDay.dayCount) !== anchorDayCount) return reportConflict();
+                    const knownYear=extractYearFromText(oldDay.dateSub || '');
+                    if (fillOnly && !oldDay.dateDisplay && Number.isInteger(knownYear) && knownYear!==userAnchor.year) return reportConflict();
+                    if (fillOnly && oldDay.elapsedStoryDays > 0) return reportConflict();
+                    const det = computeDeterministicDate(userAnchor, anchorDayCount, anchorDayCount, calCfg);
+                    result.currentDay.dayCount = anchorDayCount;
+                    result.currentDay.dateDisplay = det.dateDisplay;
+                    const codeEraWins = (calCfg.enabled && (calCfg.eraName || '').trim());
+                    const llmEra = (typeof result.currentDay.dateSub === 'string') ? result.currentDay.dateSub.trim() : '';
+                    result.currentDay.dateSub = codeEraWins ? (det.eraSub || '') : (llmEra || det.eraSub || '');
+                    currentParsed = { year: userAnchor.year, month: userAnchor.month, day: userAnchor.day };
+                } catch (err) {
+                    console.warn('[NWST BatchScan] Could not initialize Current Day from Starting Date:', err);
+                }
+            }
+
+            if (currentParsed) {
+                result.currentDay.dayCount = dayOfYearFor(currentParsed, calCfg);
+                const elapsed = daysBetweenCalendarDates(userAnchor, currentParsed, calCfg);
+                result.currentDay.elapsedStoryDays = Number.isInteger(elapsed) && elapsed >= 0 ? elapsed : 0;
+            } else {
+                result.currentDay.elapsedStoryDays = 0;
+            }
+        } else {
+            result.currentDay.elapsedStoryDays = 0;
+
+            // Starting Date is an authorial anchor. Never create or
+            // replace it during either initialization path.
+
+        }
+    }
+
+    // Render new fully parsed dates with code-owned calendar coordinates.
+    // Real calendars derive weekday from the actual date, custom calendars
+    // use their configured weekday cycle. Do not rewrite a preexisting date.
+    if (!(fillOnly && oldDay.dateDisplay)) {
+        const cfg=getCalendarConfig(chatId);
+        const parsed=parseCurrentCalendarDate(result.currentDay.dateDisplay||'',result.currentDay.dateSub||'',cfg,dmy);
+        if(parsed) {
+            const doy=dayOfYearFor(parsed,cfg);
+            const displayCfg=(!cfg.enabled || cfg.calendarSystem==='gregorian') && cfg.weekDays?.length===7
+                ? {...cfg,startWeekday:startWeekdayForAnchor(parsed,doy,7)} : cfg;
+            const det=computeDeterministicDate(parsed,doy,doy,displayCfg);
+            result.currentDay.dateDisplay=det.dateDisplay;
+            if(cfg.enabled && cfg.eraName)result.currentDay.dateSub=det.eraSub;
+        }
+    }
+
+    // Player-pinned era (real-world calendars): the pin was set before
+    // warmup, so it beats whatever the scan concluded.
+    {
+        const calCfgPin = getCalendarConfig(chatId);
+        if (!calCfgPin.enabled) {
+            const pin = getEraPin(chatId);
+            if (pin) result.currentDay.dateSub = pin;
+        }
+    }
+
+    if (result.currentDay.dayCount > 0) {
+        const seasonConfig = getSeasonConfig(chatId);
+        const calCfg = getCalendarConfig(chatId);
+        const parsedForSeason = parseCurrentCalendarDate(
+            result.currentDay.dateDisplay || '', result.currentDay.dateSub || '', calCfg, dmy
+        );
+        const computedSeason = computeSeason(
+            result.currentDay.dayCount, seasonConfig, result.currentDay.solarDayCount, parsedForSeason, calCfg
+        );
+        if (computedSeason !== null && computedSeason !== undefined) {
+            result.currentDay.season = computedSeason;
+            dlog(`[NWST BatchScan] Overrode season with configured value: "${computedSeason}"`);
+        }
+    }
+
+    if (fillOnly && oldChronology) {
+        if (oldDay.dateDisplay) result.currentDay.dateDisplay=oldDay.dateDisplay;
+        if (oldDay.dateSub) result.currentDay.dateSub=oldDay.dateSub;
+        if (oldDay.dayCount > 0) result.currentDay.dayCount=oldDay.dayCount;
+        if(oldDay.elapsedStoryDays>0 || !getStartDate(chatId)) result.currentDay.elapsedStoryDays=oldDay.elapsedStoryDays || 0;
+
+    }
+    if (fillOnly && oldDay.season) result.currentDay.season=oldDay.season;
+    // A configured ART bundle already owns this elapsed-day coordinate, even
+    // when its cursor is zero. Initializing calendar display is not permission
+    // to rebase that timeline or to simulate the skipped days.
+    const artState=getChatData(chatId,'ambientRiskState');
+    if (artState && result.currentDay.elapsedStoryDays !== oldDay.elapsedStoryDays) {
+        result.currentDay.elapsedStoryDays=oldDay.elapsedStoryDays ?? 0;
+        nwstToast('Existing ART elapsed-day baseline preserved; initialization did not rebase story time.', 'info');
+    }
+    reader.assert();
+    if (!sourceValid()) throw new Error('Current Day configuration changed.');
+    await replaceCurrentDay(chatId, { ...oldDay, ...result.currentDay }, sourceValid);
+    nwstToast('Current Day block generated.', 'info');
+
+    // If real-world holidays were enabled before warmup, the scan may be
+    // the first moment NWST has a parseable story year. Seed the cache now;
+    // failures stay uncached and will retry on future day advancement.
+    try {
+        reader.assert();
+        const holidayResult = await ensureNagerHolidayCacheForCurrentWindow(chatId);
+        if (!holidayResult.ok && holidayResult.failedYears?.length) {
+            nwstToast(`Nager.Date holiday fetch failed for ${holidayResult.failedYears.join(', ')}. NWST will retry when the story date advances. Check F12 for details.`, 'error');
+        }
+    } catch (holidayErr) {
+        console.error('[NWST BatchScan] Nager.Date holiday refresh failed:', holidayErr);
+    }
+    reader.assert();
+    return true;
+}
+
+export async function prepareInitializationSecrets(chatId,messages,validateContext) {
+    const {scanForSecrets}=await import('./secretScan.js');
+    try {
+        await scanForSecrets(chatId,{messages,validateContext,classificationRequired:true});
+    } catch(error) {
+        if(!validateContext())throw error;
+        nwstToast('Initialization Secrets classification incomplete; public continuity not admitted.', 'warning');
+        return false;
+    }
+    return validateContext();
+}
+
+function initializationPublicSource(chatId){return JSON.stringify(['worldState','events','pendingEvents','communities'].map(k=>getChatData(chatId,k)).concat([getChatData(chatId,'notebook')?.core,getChatData(chatId,'notebook')?.mystery]));}
+
+async function applyBatchResults(chatId, result, reader = captureRumorReader(chatId,{historical:true}), { initial = false, messages = null, secretsPrepared = false, initializationReport = null, checkpoint = false, recovering = false } = {}) {
+    const additive=initial||recovering;
+    reader.assert();
     if (!isActiveBatchChat(chatId)) {
         dlog('[NWST BatchScan] Refusing to apply stale batch results to a different active chat.');
         return false;
     }
+    // Classify before public writes and before any inline synthesis Secret
+    // commits. Do not let a concurrent manual edit be overwritten by Batch.
+    const publicSource=()=>initializationPublicSource(chatId);
+    const sourceBefore=publicSource();
+    if(Array.isArray(messages)&&!secretsPrepared){
+        if(!await prepareInitializationSecrets(chatId,messages,reader.validate))return false;
+        if(sourceBefore!==publicSource())return false;
+    }
     // ── Process secrets first (before notebook saves, since secrets live in notebook) ──
     if (result.secrets && Array.isArray(result.secrets) && result.secrets.length > 0) {
-        const { addSecret } = await import('../data/notebook.js');
+        const { addSecret, getNotebook } = await import('../data/notebook.js');
         let addedCount = 0;
         for (const secret of result.secrets) {
+            reader.assert();
+            if(!reader.allow(recordText(secret),'knowledge'))continue;
+            const existing=getNotebook(chatId).secrets||[];
+            if(existing.some(old=>normalizedSeedText(old.title)===normalizedSeedText(secret.title)||normalizedSeedText(old.secret)===normalizedSeedText(secret.secret))) continue;
+            
             try {
                 await addSecret(chatId, {
                     title: secret.title || 'Untitled secret',
@@ -1342,10 +1797,11 @@ async function applyBatchResults(chatId, result) {
                     revealConditions: secret.revealConditions || '',
                     injectionPriority: secret.injectionPriority || 'normal',
                     triggerAnchors: secret.triggerAnchors
-                });
+                },reader.validate);
                 addedCount++;
             } catch (err) {
                 console.warn('[NWST BatchScan] Failed to add secret from synthesis:', err, secret);
+                if(checkpoint)throw err;
             }
         }
         if (addedCount > 0) {
@@ -1353,203 +1809,58 @@ async function applyBatchResults(chatId, result) {
         }
     }
 
-    if (result.currentDay) {
-        const { replaceCurrentDay } = await import('../data/worldState.js');
+    reader.assert();
+    const {getNotebook:readPrivateNotebook}=await import('../data/notebook.js');
+    const privateCandidates=Array.isArray(result.secrets)?result.secrets:[];
+    const publicAllow=()=>makePublicContinuityAdmission(readPrivateNotebook(chatId),messages||[],privateCandidates);
+    const admissibleEvent=event=>admitsPublicEvent(event,publicAllow()) &&
+        (!(event?.npcOrigin==='detected'||event?.origin==='detected') || (event?.isNPC && isForwardDetectedEvent(event,messages||[])));
+    if(Array.isArray(result.events))result.events=result.events.filter(admissibleEvent);
+    if(result.notebook)result.notebook=filterPublicNotebook(result.notebook,publicAllow());
+    if(result.conditions)result.conditions=Object.fromEntries(Object.entries(result.conditions).filter(([,v])=>publicAllow()(v)));
 
-        // ── Post-process dateDisplay ──────────────────────────────
-        // If the LLM put sub-date information after a pipe, split it out. Storage
-        // normalization later removes any accidental city/country setting label.
-        // split it into dateDisplay and dateSub. Also ensure day-of-week is present.
-        if (result.currentDay.dateDisplay && typeof result.currentDay.dateDisplay === 'string') {
-            const pipeIdx = result.currentDay.dateDisplay.indexOf('|');
-            if (pipeIdx !== -1) {
-                const before = result.currentDay.dateDisplay.substring(0, pipeIdx).trim();
-                const after = result.currentDay.dateDisplay.substring(pipeIdx + 1).trim();
-                result.currentDay.dateDisplay = before;
-                if (!result.currentDay.dateSub || result.currentDay.dateSub.trim() === '') {
-                    result.currentDay.dateSub = after;
-                    dlog(`[NWST BatchScan] Extracted dateSub from dateDisplay pipe: "${result.currentDay.dateSub}"`);
-                }
-            }
-        }
-
-        // ── dayCount computation (CRITICAL — ALWAYS override from dateDisplay) ──
-        // computeDayOfYearFromDate() parses a Gregorian month-day-year from
-        // dateDisplay (even with day-of-week prefix like "Thursday, October 17th, 2024").
-        // When a parseable date exists, the computed day-of-year is ALWAYS more
-        // reliable than whatever the LLM guessed. Override unconditionally.
-        const calCfgForCurrentDate = getCalendarConfig(chatId);
-        const parsedCurrentDate = parseCurrentCalendarDate(
-            result.currentDay.dateDisplay || '',
-            result.currentDay.dateSub || '',
-            calCfgForCurrentDate,
-            false
-        );
-        const computedDayCount = parsedCurrentDate
-            ? dayOfYearFor(parsedCurrentDate, calCfgForCurrentDate)
-            : computeDayOfYearFromDate(result.currentDay.dateDisplay, calCfgForCurrentDate);
-        if (computedDayCount && computedDayCount > 0) {
-            const oldVal = result.currentDay.dayCount;
-            result.currentDay.dayCount = computedDayCount;
-            dlog(`[NWST BatchScan] dayCount SET from dateDisplay: ${oldVal ?? 'none'} → ${computedDayCount} (from "${result.currentDay.dateDisplay}")`);
-        } else {
-            // Normalize dayCount to integer (LLM may output string, null, etc.)
-            const rawDayCount = result.currentDay.dayCount;
-            let parsedDayCount = (typeof rawDayCount === 'number' && !Number.isNaN(rawDayCount))
-                ? Math.floor(rawDayCount)
-                : (typeof rawDayCount === 'string' ? parseInt(rawDayCount, 10) : NaN);
-            if (Number.isNaN(parsedDayCount) || parsedDayCount <= 0) {
-                // No parseable date and no valid dayCount from LLM — fallback to existing storage or default
-                const { getCurrentDay } = await import('../data/worldState.js');
-                const existingDay = getCurrentDay(chatId);
-                if (existingDay?.dayCount && existingDay.dayCount > 0) {
-                    result.currentDay.dayCount = existingDay.dayCount;
-                    dlog(`[NWST BatchScan] Preserved existing dayCount: ${result.currentDay.dayCount}`);
-                } else {
-                    result.currentDay.dayCount = 1;
-                    dlog(`[NWST BatchScan] Set default dayCount: 1`);
-                }
-            }
-            else {
-                result.currentDay.dayCount = parsedDayCount;
-            }
-        }
-
-        // ── Normalize season ──────────────────────────────────────
-        // Strip verbose descriptions (e.g. "Spring — the chill of autumn lingers") to prevent
-        // substring matching in getMoonPhenomena() which does season.includes('autumn').
-        if (result.currentDay.season && typeof result.currentDay.season === 'string') {
-            const seasonText = result.currentDay.season.trim();
-            if (seasonText.split(' ').length > 3 || /[,;.—]/.test(seasonText)) {
-                const seasonWords = ['spring', 'summer', 'autumn', 'fall', 'winter'];
-                const lower = seasonText.toLowerCase();
-                const foundSeason = seasonWords.find(sw => {
-                    const regex = new RegExp(`\\b${sw}\\b`, 'i');
-                    return regex.test(lower);
-                });
-                if (foundSeason) {
-                    result.currentDay.season = foundSeason.charAt(0).toUpperCase() + foundSeason.slice(1);
-                    dlog(`[NWST BatchScan] Normalized season from verbose description to "${result.currentDay.season}"`);
-                } else {
-                    const firstSentence = seasonText.split(/[.\n;]/)[0].trim();
-                    result.currentDay.season = firstSentence;
-                    dlog(`[NWST BatchScan] Trimmed season to first segment: "${result.currentDay.season.substring(0, 60)}"`);
-                }
-            }
-        }
-
-        // ── Override season with configured value ────────────────────
-        // When the seasonal engine is active (mode 'auto' or 'static'), the
-        // computed season OVERRIDES whatever the LLM wrote for the season field
-        // (after basic normalization). The LLM writes evocative prose *about*
-        // that season — the engine is the authority. This ensures custom season
-        // names (e.g. "Springtide") appear in the Current Day display instead of
-        // the LLM's default English name (e.g. "Spring").
-        // ── Starting Date + elapsed story duration ────────────────────
-        // Starting Date is the story-duration baseline, not the calendar clock.
-        // If the scan already produced a parseable current date, keep it. If no
-        // current date can be parsed and the player supplied a Starting Date,
-        // use that Starting Date as the initial current date. elapsedStoryDays
-        // begins at 0 on the Starting Date and is derived from configured
-        // calendar arithmetic when the current date is later.
-        {
-            const { saveCalendarConfig } = await import('../data/worldState.js');
-            const calCfg = getCalendarConfig(chatId);
-            const userAnchor = getStartDate(chatId);
-            let currentParsed = parseCurrentCalendarDate(
-                result.currentDay.dateDisplay || '',
-                result.currentDay.dateSub || '',
-                calCfg,
-                false
-            );
-
-            if (userAnchor && userAnchor.source === 'user') {
-                if (!currentParsed) {
-                    try {
-                        const anchorDayCount = dayOfYearFor(userAnchor, calCfg);
-                        const det = computeDeterministicDate(userAnchor, anchorDayCount, anchorDayCount, calCfg);
-                        result.currentDay.dayCount = anchorDayCount;
-                        result.currentDay.dateDisplay = det.dateDisplay;
-                        const codeEraWins = calCfg.enabled && (calCfg.eraName || '').trim();
-                        const llmEra = (typeof result.currentDay.dateSub === 'string') ? result.currentDay.dateSub.trim() : '';
-                        result.currentDay.dateSub = codeEraWins ? (det.eraSub || '') : (llmEra || det.eraSub || '');
-                        currentParsed = { year: userAnchor.year, month: userAnchor.month, day: userAnchor.day };
-                    } catch (err) {
-                        console.warn('[NWST BatchScan] Could not initialize Current Day from Starting Date:', err);
-                    }
-                }
-
-                if (!calCfg.enabled && Array.isArray(calCfg.weekDays) && calCfg.weekDays.length === 7) {
-                    const anchorDayCount = dayOfYearFor(userAnchor, calCfg);
-                    calCfg.startWeekday = startWeekdayForAnchor(userAnchor, anchorDayCount, 7);
-                    await saveCalendarConfig(chatId, calCfg);
-                }
-
-                if (currentParsed) {
-                    result.currentDay.dayCount = dayOfYearFor(currentParsed, calCfg);
-                    const elapsed = daysBetweenCalendarDates(userAnchor, currentParsed, calCfg);
-                    result.currentDay.elapsedStoryDays = Number.isInteger(elapsed) && elapsed >= 0 ? elapsed : 0;
-                } else {
-                    result.currentDay.elapsedStoryDays = 0;
-                }
-            } else {
-                result.currentDay.elapsedStoryDays = 0;
-                // Preserve the existing Gregorian convenience: if no Starting
-                // Date exists, the scanned current date may seed one as a
-                // correctable baseline. This does not drive the calendar.
-                if (!userAnchor && !calCfg.enabled && currentParsed) {
-                    const anchorDayCount = dayOfYearFor(currentParsed, calCfg);
-                    await saveStartDate(chatId, { ...currentParsed, anchorDayCount, source: 'scan', locked: false });
-                    dlog(`[NWST BatchScan] Starting Date backfilled from scan: ${currentParsed.year}-${currentParsed.month}-${currentParsed.day} (elapsed story days 0)`);
-                }
-            }
-        }
-
-        // Player-pinned era (real-world calendars): the pin was set before
-        // warmup, so it beats whatever the scan concluded.
-        {
-            const calCfgPin = getCalendarConfig(chatId);
-            if (!calCfgPin.enabled) {
-                const pin = getEraPin(chatId);
-                if (pin) result.currentDay.dateSub = pin;
-            }
-        }
-
-        if (result.currentDay.dayCount > 0) {
-            const seasonConfig = getSeasonConfig(chatId);
-            const calCfg = getCalendarConfig(chatId);
-            const computedSeason = computeSeason(result.currentDay.dayCount, seasonConfig);
-            if (computedSeason !== null && computedSeason !== undefined) {
-                result.currentDay.season = computedSeason;
-                dlog(`[NWST BatchScan] Overrode season with configured value: "${computedSeason}"`);
-            }
-        }
-
-        await replaceCurrentDay(chatId, result.currentDay);
-        nwstToast('Current Day block generated.', 'info');
-
-        // If real-world holidays were enabled before warmup, the scan may be
-        // the first moment NWST has a parseable story year. Seed the cache now;
-        // failures stay uncached and will retry on future day advancement.
-        try {
-            const holidayResult = await ensureNagerHolidayCacheForCurrentWindow(chatId);
-            if (!holidayResult.ok && holidayResult.failedYears?.length) {
-                nwstToast(`Nager.Date holiday fetch failed for ${holidayResult.failedYears.join(', ')}. NWST will retry when the story date advances. Check F12 for details.`, 'error');
-            }
-        } catch (holidayErr) {
-            console.error('[NWST BatchScan] Nager.Date holiday refresh failed:', holidayErr);
-        }
-    }
+    if (result.currentDay && !await applyInitializationCurrentDay(chatId, result.currentDay, reader,{fillOnly:recovering})) return false;
 
     if (result.events && Array.isArray(result.events)) {
-        const { addEvent, getActivePersistentEvents, getTrackedEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js');
+        const {getCurrentDay}=await import("../data/worldState.js");
+        const timingSignature=()=>JSON.stringify([getCurrentDay(chatId),getCalendarConfig(chatId),configuredDateFormatDMY()]);
+        const timingBaseline=timingSignature();
+        const timingValid=()=>reader.validate()&&timingSignature()===timingBaseline;
+        const { addEvent, getAllEvents, getActivePersistentEvents, getTrackedEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js');
+        result.events=result.events.filter(event=>reader.allow(recordText(event),'status'));
+        if (additive) {
+            const references = [...getAllEvents(chatId), ...(getChatData(chatId,'pendingEvents') || [])];
+            const known = new Set(references.map(e=>normalizedSeedText(e.title)));
+            result.events = result.events.filter(event => {
+                const key = normalizedSeedText(event.title);
+                if (!key || known.has(key) || findDuplicateEventCandidate(event,references) || isLikelyRetrospectiveEvent(event) || (event.tier==='persistent' && isRedundantPersistentState(event,references))) return false;
+                known.add(key); references.push(event);
+                return true;
+            });
+        }
+        let participantNotebook=result.notebook||null;
+        if(reader.active&&participantNotebook){
+            const {getNotebook}=await import('../data/notebook.js');
+            const blank=getNotebook(chatId);
+            for(const section of ['core','mystery'])for(const key of Object.keys(blank[section]))blank[section][key]=[];
+            participantNotebook=protectNotebookSeed(reader,JSON.parse(JSON.stringify(participantNotebook)),blank);
+            // Participant completion needs public continuity only, not arbitrary
+            // extra model keys masquerading as the private ledgers.
+            participantNotebook={core:participantNotebook.core,mystery:participantNotebook.mystery};
+        }
+        reader.assert();
+        const eventSource = () => JSON.stringify([getAllEvents(chatId),getChatData(chatId,'pendingEvents')]);
+        const participantBaseline = additive ? eventSource() : null;
         const participantResult = await completeEventParticipants(chatId, result.events, {
-            communities: Array.isArray(result.communities) ? result.communities : [],
-            notebook: result.notebook || null,
-            secrets: Array.isArray(result.secrets) ? result.secrets : [],
-            reviewAll: true
+            communities: Array.isArray(result.communities) ? result.communities.filter(c=>reader.allow(recordText(c),'fact')) : [],
+            notebook: participantNotebook,
+            secrets: [], // public participant completion must not receive private ledger proposals
+            reviewAll: true,
+            rumorReader: reader, messages
         });
-        result.events = participantResult.events;
+        reader.assert();
+        if (additive && participantBaseline !== eventSource()) return false;
+        result.events = participantResult.events.filter(event=>admissibleEvent(event)&&reader.allow(recordText(event),'status'));
         if (participantResult.invalidNPC.length) {
             for (const unresolved of participantResult.invalidNPC) {
                 console.warn('[NWST BatchScan] Preserving NPC event that still needs participant review:', unresolved);
@@ -1578,11 +1889,12 @@ async function applyBatchResults(chatId, result) {
 
         if (persistentCandidates.length > 0) {
             const pending = getChatData(chatId, 'pendingEvents') || [];
+            const pendingBaseline = additive ? eventSource() : null;
             const activePersistent = getActivePersistentEvents(chatId).length;
             const pendingPersistent = pending.filter(event => event?.tier === 'persistent').length;
             let persistentSlots = Math.max(0, MAX_ACTIVE_PERSISTENT_EVENTS - activePersistent - pendingPersistent);
             const existingTitles = new Set([
-                ...getTrackedEvents(chatId).map(event => String(event?.title || '').toLowerCase().trim()),
+                ...(additive ? getAllEvents(chatId) : getTrackedEvents(chatId)).map(event => String(event?.title || '').toLowerCase().trim()),
                 ...(result.events || []).filter(event => event?.tier !== 'persistent').map(event => String(event?.title || '').toLowerCase().trim()),
                 ...pending.map(event => String(event?.title || '').toLowerCase().trim()),
             ].filter(Boolean));
@@ -1599,7 +1911,8 @@ async function applyBatchResults(chatId, result) {
                 existingTitles.add(key);
                 persistentSlots--;
             }
-            await setChatData(chatId, 'pendingEvents', pending.slice(-100));
+            reader.assert();
+            await setChatData(chatId, 'pendingEvents', pending.slice(-100), additive ? ()=>reader.validate()&&eventSource()===pendingBaseline : reader.validate);
         }
 
         // Category-aware caps per ordinary tier (generous for initial seed):
@@ -1609,6 +1922,11 @@ async function applyBatchResults(chatId, result) {
         // Persistent is excluded because it was staged above for review.
         const ordinaryEvents = result.events.filter(event => event?.tier !== 'persistent');
         const batchCounts = {};
+        if (additive) for (const ev of getTrackedEvents(chatId)) {
+            if (ev.tier === 'persistent' || (ev.isNPC && ev.npcOrigin === 'detected')) continue;
+            const tc = batchCounts[ev.tier] ||= { detected_npc: 0, generated_npc: 0, world: 0 };
+            tc[ev.isNPC ? 'generated_npc' : 'world']++;
+        }
         const cappedEvents = ordinaryEvents.filter(ev => {
             const tier = ev.tier || 'undetermined';
             if (!batchCounts[tier]) batchCounts[tier] = { detected_npc: 0, generated_npc: 0, world: 0 };
@@ -1631,23 +1949,27 @@ async function applyBatchResults(chatId, result) {
         // EXCEPTION: detected NPC events (explicit plans from chat) bypass it.
         const { getMaxActiveEvents } = await import('../settings.js');
         const poolCap = getMaxActiveEvents();
-        let poolUsed = 0;
+        let poolUsed = additive ? getTrackedEvents(chatId).filter(e=>e.tier!=='persistent' && e.tier!=='future' && !(e.isNPC && e.npcOrigin==='detected')).length : 0;
         let unresolvedParticipantCount = 0;
 
         for (const event of cappedEvents) {
+            reader.assert();
             const isDetected = event.isNPC && event.npcOrigin === 'detected';
             if (!isDetected && poolUsed >= poolCap) {
                 dlog(`[NWST BatchScan] Event pool cap (${poolCap}) reached — skipping generated event: "${event.title}"`);
                 continue;
             }
 
+            const eventBaseline = additive ? eventSource() : null;
+            if(isDetected && (!timingValid()||!admissibleEvent(event)))return false;
+            const prepared=isDetected?resolveDetectedEventTiming(event,messages,getCurrentDay(chatId),getCalendarConfig(chatId)):event;
             await addEvent(chatId, {
-                ...event,
+                ...prepared,
                 status: 'pending',
                 origin: isDetected ? 'detected' : 'generated',
                 isNPC: event.isNPC || false,
                 npcOrigin: event.isNPC ? (event.npcOrigin || 'generated') : null
-            });
+            },()=>reader.validate()&&(!isDetected||timingValid())&&(!additive||eventSource()===eventBaseline));
 
             if (!isDetected) poolUsed++;
             if (event.isNPC && (!Array.isArray(event.participants) || event.participants.length === 0)) unresolvedParticipantCount++;
@@ -1660,10 +1982,16 @@ async function applyBatchResults(chatId, result) {
     }
 
     if (result.conditions) {
-        const { updateConditionContent } = await import('../data/worldState.js');
+        const { updateConditionContent, getCondition } = await import('../data/worldState.js');
         for (const [key, content] of Object.entries(result.conditions)) {
             if (content && typeof content === 'string' && content.trim()) {
-                await updateConditionContent(chatId, key, content.trim());
+                reader.assert();
+                const previous = getCondition(chatId,key);
+                if (!['political','social','spiritual','environmental'].includes(key) || !previous?.enabled || (additive && String(previous.content||'').trim())) continue;
+                if(publicAllow()(content.trim())&&reader.allow(content.trim(),'fact',previous?.content||'')) {
+                    const baseline = additive ? JSON.stringify(getChatData(chatId,'worldState')) : null;
+                    await updateConditionContent(chatId, key, content.trim(),additive ? ()=>reader.validate()&&JSON.stringify(getChatData(chatId,'worldState'))===baseline : reader.validate);
+                }
             }
         }
         nwstToast('World conditions complete.', 'info');
@@ -1703,15 +2031,21 @@ async function applyBatchResults(chatId, result) {
 
         const { getNotebook, saveNotebook } = await import('../data/notebook.js');
         const existingNotebook = getNotebook(chatId);
+        result.notebook=filterPublicNotebook(result.notebook,publicAllow());
         const notebookToSave = {
-            ...result.notebook,
+            ...(additive ? mergeInitialNotebook(existingNotebook,result.notebook) : result.notebook),
             // Batch Scan owns Core/Mystery seeding. Preserve the two private
             // ledgers that are maintained by their own dedicated systems.
             secrets: existingNotebook.secrets || [],
             hiddenIntentions: existingNotebook.hiddenIntentions || []
         };
         dlog(`[NWST BatchScan] DIAG: About to saveNotebook — preserving ${notebookToSave.secrets.length} existing secret(s), core keys: ${Object.keys(notebookToSave.core || {}).join(', ')}`);
-        await saveNotebook(chatId, notebookToSave);
+        reader.assert();
+        const guardedNotebook = protectNotebookSeed(reader,notebookToSave,existingNotebook);
+        const nbBaseline = JSON.stringify(existingNotebook);
+        if (!additive || JSON.stringify(guardedNotebook)!==nbBaseline) {
+            await saveNotebook(chatId, guardedNotebook, additive ? ()=>reader.validate()&&JSON.stringify(getNotebook(chatId))===nbBaseline : reader.validate);
+        }
         // Verify after save
         try {
             const afterOverwrite = getNotebook(chatId);
@@ -1720,43 +2054,231 @@ async function applyBatchResults(chatId, result) {
         nwstToast('Notebook seeded.', 'info');
     }
 
-    if (result.communities && Array.isArray(result.communities)) {
+    if (initial) { reader.report(); reader.assert(); return true; }
+
+    if (result.communities && Array.isArray(result.communities)&&getChatData(chatId,'characterLibraryControls')?.communityAutomatic!==false) {
         const { addCommunity } = await import('../data/communities.js');
         for (const com of result.communities) {
-            if (com.name) await addCommunity(chatId, com);
+            reader.assert();
+            if (com.name && reader.allow(recordText(com),'fact')) await addCommunity(chatId, com,reader.validate,old=>!recovering&&old.locked!==true&&reader.allow(recordText(old),'destructive'),{automatic:true,historical:true});
         }
         nwstToast('Communities complete.', 'info');
     }
 
+    reader.report();
+    reader.assert();
+    if(checkpoint)return true;
+    // CP4: discover the bounded historical cast after public/private records
+    // are classified and communities exist, before capturing the post-batch state.
+    if (!await initializeCharactersFromNarrative(chatId,messages??[],reader.validate)) return false;
+    reader.assert();
     // Save a post-batch-scan snapshot
     try {
         const { getWorldState: getWS, saveSnapshot: saveSnap } = await import('../data/worldState.js');
         const { getAllEvents: getEvts } = await import('../data/events.js');
         const { getNotebook: getNb } = await import('../data/notebook.js');
+        reader.assert();
         await saveSnap(chatId, 'batch_scan', getWS(chatId), getEvts(chatId), getNb(chatId));
     } catch (e) {
         console.warn('[NWST BatchScan] Post-scan snapshot failed (non-fatal):', e);
     }
 
     // Seed the 7-day forecast via Day Advancement LLM
-    if (!isActiveBatchChat(chatId)) {
+    if (!reader.validate() || !isActiveBatchChat(chatId)) {
         dlog('[NWST BatchScan] Active chat changed before forecast seeding; stopping stale batch apply.');
         return false;
     }
-    nwstToast('Generating initial 7-day forecast...', 'info');
-    try {
-        await regenerateForecast();
-        nwstToast('7-day forecast complete.', 'info');
-    } catch (forecastErr) {
-        console.warn('[NWST BatchScan] Forecast generation failed (non-fatal):', forecastErr);
-        nwstToast('Forecast generation skipped. Use the Regen button on the Home tab to try again.', 'warning');
-    }
+    const homeOk = await initializeHomeWeather(chatId, reader, { report: initializationReport });
+    if (initializationReport) initializationReport.home = homeOk ? 'complete' : 'deferred';
 
     // Events are already complete — the batch synthesis prompt above was instructed to generate
     // BOTH detected events (from chat analysis) AND world-level events (from setting/conditions/season)
     // in a SINGLE pass. No separate world event generation call is needed.
     dlog('[NWST BatchScan] Events generated in single synthesis pass (no separate world event call).');
     return isActiveBatchChat(chatId);
+}
+
+// Initialization landmarks are saved only after finalizers, never as a
+// pending day boundary or an implicit Previous Day target.
+export async function saveInitializationSnapshot(chatId,key,end,validate){
+    const {getWorldState,saveSnapshot}=await import('../data/worldState.js');
+    const {getAllEvents}=await import('../data/events.js');
+    const {getNotebook}=await import('../data/notebook.js');
+    if(!validate())return false;
+    await saveSnapshot(chatId,key,getWorldState(chatId),getAllEvents(chatId),getNotebook(chatId),
+        {characterNarrativeCount:end,initializationLandmark:true,validateContext:validate});
+    return validate();
+}
+
+// Dedicated initialization-only discovery. One captured source and native
+// paired commit; no model response can write to another chat or stale controls.
+export async function initializeCharactersFromNarrative(chatId,messages,validate=()=>true){
+    const reader=captureRumorReader(chatId,{historical:true,validateContext:validate});
+    const source=()=>Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
+    const previous=readStoredCharacterLibrary(chatId), sources=source();
+    const snapshots=getChatData(chatId,'snapshots');
+    if(Object.values(snapshots??{}).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip)||getActiveStoryOperation(chatId))return false;
+    const baseline=JSON.stringify([previous,sources,snapshots]);
+    const valid=()=>reader.validate()&&!getActiveStoryOperation(chatId)&&JSON.stringify([readStoredCharacterLibrary(chatId),source(),getChatData(chatId,'snapshots')])===baseline;
+    if(!valid())return false;
+    // Rewound transcript can contain abandoned future turns; do not backfill
+    // either identities or rosters from the abandoned boundary.
+    if(previous.library.state.rosterRewindHold)return true;
+    const rumor=t=>reader.inspect({text:t,kind:'fact'}).ok;
+    const chunks=await discoveryChunks(messages,previous.library,sources,rumor);
+    if(!valid())return false;
+    const profile=chunks.length?resolveProfile('planningLLM'):null;
+    if(chunks.length&&!profile)return false;
+    for(const chunk of chunks){
+        if(!valid())return false;
+        const reply=await generateWithProfile(profile,[{role:'system',content:DISCOVERY_PROMPT},{role:'user',content:chunk.prompt}],{maxTokens:LLM_TOKEN_BUDGETS.HEAVY,validateBeforeSend:valid});
+        if(!valid())return false;
+        chunk.result=parseDiscovery(reply);
+        if(!chunk.result)return false;
+    }
+    const result=await mutateStoredCharacterLibrary(chatId,(current,fresh)=>{
+        const applied=applyDiscovery(current,fresh,chunks,rumor);
+        return applied.changed?{library:applied.library,...(JSON.stringify(applied.communities)!==JSON.stringify(fresh.communities??[])?{communities:applied.communities}:{}),result:{accepted:applied.accepted,held:applied.held}}:undefined;
+    },valid);
+    reader.assert();
+    if(typeof window?.nwstRefreshTabs==='function')window.nwstRefreshTabs('characters','communities');
+    dlog('[NWST Initialization] Character discovery complete:',result.result??{accepted:0,held:0});
+    return true;
+}
+
+// Shared moon and forecast stage; never roll a severe-weather day advance.
+export async function initializeHomeWeather(chatId, reader, { fillOnly = false, dateResolved = false, report = null } = {}) {
+    reader.assert();
+    try {
+        const ok = await regenerateForecast('all', { initialization: true, fillOnly, dateResolved, report, validateContext: reader.validate });
+        reader.assert();
+        if (ok !== true) nwstToast('Initial weather or moon setup incomplete. Use the Home regeneration controls to retry.', 'warning');
+        return ok === true;
+    } catch (err) {
+        reader.assert();
+        nwstToast('Initial weather or moon setup incomplete. Use the Home regeneration controls to retry.', 'warning');
+        return false;
+    }
+}
+
+// Bounded Initial Scan frontend synthesis. CP3 domain seeding runs separately
+// after this stage, inside the same captured initialization lease.
+export async function initializeHomeFromNarrative(chatId, messages, validateContext, initializationReport = null) {
+    const reader = captureRumorReader(chatId, { historical: true, validateContext });
+    reader.assert();
+    const { getCurrentDay, getWorldState } = await import('../data/worldState.js');
+    const day=getCurrentDay(chatId)||{};
+    const spiritual=getWorldState(chatId)?.conditions?.spiritual?.enabled===true;
+    const required=['dateDisplay','season','weatherToday','flora','fauna',...(spiritual?['spiritualClimate']:[])];
+    const missing=required.filter(key=>!String(day[key]||'').trim());
+    if (!missing.length && !(day.dayCount>0)) {
+        if(!await applyInitializationCurrentDay(chatId, day, reader, {fillOnly:true}))return false;
+    } else if (missing.length) {
+        const profile=resolveProfile('planningLLM');
+        if (!profile) throw new Error('No Planning LLM connection profile configured.');
+        const cal=getCalendarConfig(chatId);
+        const context=getSettingContext(chatId);
+        const anchor=getStartDate(chatId);
+        const baseline=JSON.stringify([configuredDateFormatDMY(),day,cal,context,anchor,getSeasonConfig(chatId),getEraPin(chatId)]);
+        const valid=()=>reader.validate()&&JSON.stringify([configuredDateFormatDMY(),getCurrentDay(chatId),getCalendarConfig(chatId),getSettingContext(chatId),getStartDate(chatId),getSeasonConfig(chatId),getEraPin(chatId)])===baseline;
+        const prompt=JSON.stringify({settingContext:context,calendar:cal,calendarMonthLayout:calendarMonthLayoutFor(cal,extractYearFromText(day.dateDisplay||'')||anchor?.year||1),seasonConfig:getSeasonConfig(chatId),startDate:anchor,existingCurrentDay:day,missing,spiritualEnabled:spiritual,narrative:messages.map(m=>({role:m.is_user?'USER/PC':'NARRATION',text:m.mes}))});
+        const reply=await generateWithProfile(profile,[
+            {role:'system',content:'Initialize the Current Day frontend from the supplied narrative, setting and calendar. Use the most recent story date, not the first date. Preserve supplied existing fields. Respect the configured Gregorian, lunisolar or custom calendar and its weekday and month names. Return JSON only: {"currentDay":{"dateDisplay":"","dateSub":"","dayCount":1,"season":"","weatherToday":"","flora":"","fauna":"","spiritualClimate":""}}. dateSub is era only, never a location. dayCount is the one-based position within the current calendar year, not elapsed story days. If no date can be inferred, leave dateDisplay empty and use dayCount 1. Describe ambient world, not character actions. Omit spiritualClimate if disabled. Never create Starting Date, calendar/season/moon profiles, forecast, events, or other records.'},
+            {role:'user',content:prompt+reader.prompt(prompt)}
+        ],{maxTokens:LLM_TOKEN_BUDGETS.MEDIUM,validateBeforeSend:valid});
+        if(!valid()) return false;
+        const parsed=parseBatchSynthesis(reply)?.currentDay;
+        if(!parsed || typeof parsed!=='object' || Array.isArray(parsed) || !Object.keys(parsed).some(k=>required.includes(k)||k==='dayCount')) return false;
+        const essential=missing.filter(k=>['weatherToday','flora','fauna'].includes(k)||(k==='season'&&getSeasonConfig(chatId)?.mode==='disabled'));
+        if(essential.some(k=>typeof parsed[k]!=='string'||!parsed[k].trim()))return false;
+        if(!await applyInitializationCurrentDay(chatId, parsed, reader, {fillOnly:true})) return false;
+    }
+    reader.assert();
+    const homeOk = await initializeHomeWeather(chatId, reader, {fillOnly:true,dateResolved:!day.dateDisplay && !!getCurrentDay(chatId)?.dateDisplay,report:initializationReport});
+    if (initializationReport) initializationReport.home = homeOk ? 'complete' : 'deferred';
+    reader.assert();
+    if(typeof window?.nwstRefreshTabs==='function')window.nwstRefreshTabs('home');
+    return true;
+}
+
+// CP3: the automatic path is additive, using the same native writers and
+// event review/cap policy as the historical seed, but never replacing existing
+// continuity or touching private ledgers via a public Notebook response.
+const INITIAL_NOTEBOOK_FIELDS = {
+    core: ['unresolvedDetail','promiseThreatDeadline','offscreenPressure','doNotForget'],
+    mystery: ['establishedFacts','plantedDetails','characterWhereabouts','inconsistenciesFlagged','currentToneAtmosphere']
+};
+function normalizedSeedText(value) {
+    return typeof value === 'string' ? value.trim().replace(/\s+/g,' ').toLowerCase() : '';
+}
+function mergeInitialNotebook(existing, incoming) {
+    const merged = {...existing};
+    for (const [section,fields] of Object.entries(INITIAL_NOTEBOOK_FIELDS)) {
+        merged[section] = {...existing[section]};
+        for (const field of fields) {
+            const before = Array.isArray(existing[section]?.[field]) ? existing[section][field] : [];
+            const next = before.slice();
+            const seen = new Set(before.map(normalizedSeedText));
+            const proposed = incoming[section]?.[field];
+            if (field !== 'currentToneAtmosphere' || !before.length) {
+                for (const item of Array.isArray(proposed) ? proposed : typeof proposed==='string' ? [proposed] : []) {
+                    const key = normalizedSeedText(item);
+                    if (!key || seen.has(key)) continue;
+                    next.push(item.trim()); seen.add(key);
+                }
+            }
+            merged[section][field] = next;
+        }
+    }
+    return merged;
+}
+const isSeedObject = value => value && typeof value === 'object' && !Array.isArray(value);
+
+export async function initializeDomainsFromNarrative(chatId, messages, validateContext, {secretsPrepared=false}={}) {
+    const reader = captureRumorReader(chatId,{historical:true,validateContext});
+    reader.assert();
+    const [{getWorldState,getCurrentDay},{getAllEvents},{getNotebook}] = await Promise.all([
+        import('../data/worldState.js'),import('../data/events.js'),import('../data/notebook.js')
+    ]);
+    const profile = resolveProfile('planningLLM');
+    if (!profile) throw new Error('No Planning LLM connection profile configured.');
+    const context = () => {
+        const notebook = getNotebook(chatId) || {};
+        return {setting:getSettingContext(chatId),calendar:getCalendarConfig(chatId),
+            currentDay:getCurrentDay(chatId),conditions:getWorldState(chatId).conditions,
+            events:getAllEvents(chatId),pendingEvents:getChatData(chatId,'pendingEvents')||[],
+            notebook:{core:notebook.core,mystery:notebook.mystery},
+            existingSecretTitles:(notebook.secrets||[]).map(s=>s.title)};
+    };
+    const before = JSON.stringify(context());
+    const valid = () => reader.validate() && JSON.stringify(context()) === before;
+    const prompt = JSON.stringify({...JSON.parse(before),narrative:messages.map(m=>({role:m.is_user?'USER/PC':'NARRATION',name:m.name,text:m.mes}))});
+    const system = `Initialize missing continuity domains from this bounded narrative, existing state and setting. Return JSON only:
+{"conditions":{"political":"","social":"","spiritual":"","environmental":""},"events":[{"title":"","description":"","tier":"immediate|week|month|undetermined|persistent","isNPC":false,"npcOrigin":"generated|detected","futureEvidence":"","semanticAuthority":{"proposition":"","actor":"","actuality":"asserted|conditional|question|conjecture|denial|hypothetical|unresolved","frame":"present|dated|relative_past|absolute_target|unresolved","frameEvidence":""},"temporalEvidence":{"expression":"","kind":"relative|calendar|explicit|window|conditional|unresolved"},"scheduledDate":null,"resolutionCondition":null,"participants":[]}],"notebook":{"core":{"unresolvedDetail":[],"promiseThreatDeadline":[],"offscreenPressure":[],"doNotForget":[]},"mystery":{"establishedFacts":[],"plantedDetails":[],"characterWhereabouts":[],"inconsistenciesFlagged":[],"currentToneAtmosphere":[]}}}
+Fill only enabled empty conditions with durable macro state, never private scene recaps; do not invent supernatural conditions. Environmental means lasting physical patterns, not today's weather. Existing events and pending proposals are exclusions, including resolved/missed events. Create only plausible forward-facing events, not recaps; generated world events and NPC agency may arise from setting and current story context, without inventing existing canon. Explicit detected NPC plans require a verbatim futureEvidence quote from narrative, otherwise omit them. Do not label speculation detected. ${DETECTED_TIMING_PROMPT} Use concrete configured-calendar scheduledDate or cyclical Day # for generated events when timed; no arithmetic placeholders. At most two durable persistent proposals, each with observable resolutionCondition and no scheduledDate; review required. Notebook: objectively supported new bullets only, no duplicates or speculative secrets/private cognition. Empty fields/arrays are valid when evidence is insufficient. Preserve existing tone. Do not create Starting Date, Rumor Mill, Hidden Intentions, Character Library, profiles or other records. Secrets are handled by a dedicated pass.`;
+    const reply = await generateWithProfile(profile,[{role:'system',content:system},{role:'user',content:prompt+reader.prompt(prompt)}],{maxTokens:LLM_TOKEN_BUDGETS.HEAVY,validateBeforeSend:valid});
+    if (!valid()) return false;
+    const parsed = parseBatchSynthesis(reply);
+    if (!isSeedObject(parsed?.conditions) || !Array.isArray(parsed?.events) ||
+        !isSeedObject(parsed?.notebook?.core) || !isSeedObject(parsed?.notebook?.mystery)) return false;
+    const events = parsed.events.filter(isSeedObject).flatMap(e=>{
+        if (!normalizedSeedText(e.title)||!normalizedSeedText(e.description)||!['immediate','week','month','undetermined','persistent'].includes(e.tier)) return [];
+        const npc = e.isNPC===true || e.isNPC==='true';
+        const detected = npc && e.npcOrigin==='detected';
+        if (detected && !isForwardDetectedEvent(e,messages)) return [];
+        return [{title:e.title.trim(),description:e.description.trim(),tier:e.tier,isNPC:npc,
+            npcOrigin:npc?(detected?'detected':'generated'):null,
+            futureEvidence:detected?e.futureEvidence:undefined,
+            semanticAuthority:detected?e.semanticAuthority:undefined,
+            temporalEvidence:detected?e.temporalEvidence:undefined,
+            scheduledDate:e.tier!=='persistent'&&typeof e.scheduledDate==='string'?e.scheduledDate:null,
+            resolutionCondition:e.tier==='persistent'&&typeof e.resolutionCondition==='string'?e.resolutionCondition:null,
+            participants:Array.isArray(e.participants)?e.participants.filter(v=>typeof v==='string'):[]}];
+    });
+    if (!await applyBatchResults(chatId,{conditions:parsed.conditions,events,notebook:mergeInitialNotebook({},parsed.notebook)},reader,{initial:true,messages,secretsPrepared})) return false;
+    reader.assert();
+    if(typeof window?.nwstRefreshTabs==='function')window.nwstRefreshTabs('world','events','notebook');
+    return true;
 }
 
 // ── Loading UI ─────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@
 // This transforms raw date/weather data into an atmospheric, narrative block.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
 import {
     getCurrentDay, updateCurrentDay, getForecast,
     getEnabledConditions, getSettingContext, getCalendarConfig
@@ -19,6 +19,7 @@ import { resolveProfile, generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
 import { getComputedSeason } from './dayAdvancement.js';
 import { getSevereWeatherConstraint, getWeatherProfileForecastContext } from '../data/severeWeather.js';
+import { captureRumorReader, protectReplacement } from './rumorReader.js';
 import { dlog } from "../lib/debug.js";
 
 // ── Internal prompt (NOT user-editable) ───────────────────────────────────
@@ -106,13 +107,19 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
 
         const userPrompt = buildSynthesisPrompt(currentDay, todayForecast, conditions, todayEvents, settingContext, computedSeason, weatherProfileContext, weatherConstraint, spiritualEnabled);
 
+        const reader=captureRumorReader(chatId);
         const messages = [
             { role: 'system', content: buildCurrentDaySystemPrompt(spiritualEnabled) },
-            { role: 'user', content: userPrompt }
+            { role: 'user', content: userPrompt+reader.prompt(userPrompt) }
         ];
 
         const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId) {
+        const inputValid=()=>reader.validate()
+            &&JSON.stringify(getCurrentDay(chatId))===JSON.stringify(currentDay)
+            &&JSON.stringify(getForecast(chatId))===JSON.stringify(forecast)
+            &&(options.ignoreConditions||JSON.stringify(getEnabledConditions(chatId))===JSON.stringify(conditions))
+            &&(options.ignoreEvents||JSON.stringify(getActiveEvents(chatId))===JSON.stringify(activeEvents));
+        if (!inputValid()) {
             dlog('[NWST CurrentDaySynth] Active chat changed during synthesis; discarding stale result.');
             return false;
         }
@@ -120,6 +127,10 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
 
         if (!parsed) throw new Error('Failed to parse Current Day synthesis response.');
 
+        for(const field of ['season','weatherToday','flora','fauna','spiritualClimate']){
+            if(parsed[field])parsed[field]=protectReplacement(reader,parsed[field],currentDay[field]||'');
+        }
+        reader.report();
         // When the seasonal engine is active, the computed season OVERRIDES
         // whatever the LLM wrote — the engine is the authority.
         const finalSeason = computedSeason !== null ? computedSeason : (parsed.season || currentDay.season);
@@ -130,7 +141,7 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
             flora:           parsed.flora           || currentDay.flora,
             fauna:           parsed.fauna           || currentDay.fauna,
             spiritualClimate: spiritualEnabled ? (parsed.spiritualClimate || currentDay.spiritualClimate) : ''
-        });
+        },inputValid);
 
         dlog('[NWST CurrentDaySynth] Current Day block updated.');
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');

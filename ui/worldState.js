@@ -15,6 +15,11 @@
 //     Regen button, editable name/members/summary fields
 // =============================================================================
 
+import { captureRumorReader, recordText } from '../llm/rumorReader.js';
+import { refreshAmbientRiskUI } from './ambientRisk.js';
+import * as rumorUI from './rumorMill.js';
+const { refreshRumorMillUI } = rumorUI;
+import { refreshCommunityPanel, openNewCommunity } from './communityPanel.js';
 import { getChatId, nwstToast } from '../index.js';
 import {
     getConditions,
@@ -176,6 +181,14 @@ export function buildWorldStateTab() {
         <div style="margin-top:6px">
             <button class="menu_button nwst-btn" id="nwst-community-add">+ Add community</button>
         </div>
+        <div class="nwst-div"></div>
+        <section id="nwst-rumor-container" class="nwst-rumor-section" aria-label="Rumor Mill"></section>
+        <details class="nwst-rumor-secrets">
+            <summary>Secret hints</summary>
+            <section id="nwst-rumor-secret-editor" class="nwst-rumor-section" aria-label="Rumor hint permissions"></section>
+        </details>
+        <div class="nwst-div"></div>
+        <section id="nwst-art-container" class="nwst-rumor-section nwst-art-section" aria-label="Ambient Risk Tracker"></section>
     `;
 
     refreshWorldStateUI();
@@ -187,6 +200,9 @@ export function buildWorldStateTab() {
 export function refreshWorldStateUI() {
     refreshConditionsUI();
     refreshCommunitiesUI();
+    refreshRumorMillUI();
+    rumorUI.refreshRumorSecretEditor?.();
+    refreshAmbientRiskUI();
 }
 
 // ── Conditions UI ─────────────────────────────────────────────────────────
@@ -321,6 +337,20 @@ function wireConditionEvents() {
  * @param {string} condKey - 'political' | 'social' | 'spiritual' | 'environmental'
  * @param {string} condLabel - Human-readable label (e.g. 'Political')
  */
+// Capture the same projected evidence and local cast filter used by the
+// request. Setting changes intentionally exclude old location-specific prose.
+function getConditionRegenInputs(chatId, settingChange = false) {
+    const settingContext = getSettingContext(chatId);
+    const currentDay = getCurrentDay(chatId);
+    const evidenceDay = settingChange
+        ? { dateDisplay: currentDay?.dateDisplay || '', season: currentDay?.season || '' }
+        : currentDay;
+    return {
+        evidenceSources: buildWorldEvidenceSources([], evidenceDay, settingContext),
+        recentCastNames: collectRecentCastNames(getRecentChatMessages(10), getAllCommunities(chatId))
+    };
+}
+
 async function regenCondition(condKey, condLabel, options = {}) {
     const chatId = options.expectedChatId || getChatId();
     if (!chatId || getChatId() !== chatId) return false;
@@ -335,15 +365,9 @@ async function regenCondition(condKey, condLabel, options = {}) {
     // Gather only the broad world frame for manual regeneration. Recent chat is
     // retained locally only so the validator can reject accidental cast leakage;
     // it is deliberately NOT shown to the regeneration model.
-    const settingContext = getSettingContext(chatId);
-    const currentDay = getCurrentDay(chatId);
-    const recentMessages = getRecentChatMessages(10);
-    const communities = getAllCommunities(chatId);
-    const evidenceDay = options.settingChange
-        ? { dateDisplay: currentDay?.dateDisplay || '', season: currentDay?.season || '' }
-        : currentDay;
-    const evidenceSources = buildWorldEvidenceSources([], evidenceDay, settingContext);
-    const recentCastNames = collectRecentCastNames(recentMessages, communities);
+    const inputs = getConditionRegenInputs(chatId, options.settingChange);
+    const { evidenceSources, recentCastNames } = inputs;
+    const inputBaseline = JSON.stringify(inputs);
 
     let userPrompt = `=== WORLD FRAME ===\n`;
     userPrompt += `${formatWorldEvidenceSources(evidenceSources)}\n`;
@@ -359,6 +383,13 @@ async function regenCondition(condKey, condLabel, options = {}) {
     userPrompt += `Allowed scope values: ${allowedScopeHints[condKey] || 'category-appropriate macro scope'}\n`;
     userPrompt += `Rebuild this as AMBIENT world-scale background. Do not use or reconstruct the recent plot. Return JSON only.`;
 
+    const previous=JSON.stringify(getConditions(chatId)?.[condKey]);
+    const reader=captureRumorReader(chatId,{historical:true,genericPrompt:true,
+        validateContext:()=>JSON.stringify(getConditions(chatId)?.[condKey])===previous
+            &&JSON.stringify(getConditionRegenInputs(chatId, options.settingChange))===inputBaseline
+            &&(!options.validateSharedContext||options.validateSharedContext())});
+    userPrompt+=reader.prompt('',{historical:true});
+
     // Show loading state
     const row = document.getElementById(`nwst-cond-${condKey}`);
     if (row) row.classList.add('nwst-loading');
@@ -369,9 +400,9 @@ async function regenCondition(condKey, condLabel, options = {}) {
             { role: 'user', content: userPrompt }
         ];
 
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-        if (getChatId() !== chatId) {
-            dlog(`[NWST] Discarded stale ${condKey} condition result because the active chat changed.`);
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend:reader.validate });
+        if (!reader.validate()) {
+            dlog(`[NWST] Discarded stale ${condKey} condition result because its input changed.`);
             return false;
         }
         if (!response || !response.trim()) {
@@ -397,7 +428,11 @@ async function regenCondition(condKey, condLabel, options = {}) {
             return;
         }
 
-        await updateConditionContent(chatId, condKey, newContent);
+        if(!reader.allow(newContent,'fact',JSON.parse(previous||'null')?.content||'')){
+            reader.report();
+            return false;
+        }
+        await updateConditionContent(chatId, condKey, newContent, reader.validate);
         refreshConditionsUI();
         nwstToast(`${condLabel} condition regenerated (${validation.mode}).`, 'success');
         return true;
@@ -418,12 +453,17 @@ async function regenCondition(condKey, condLabel, options = {}) {
 export async function regenerateAllWorldConditionsForSettingChange(expectedChatId = getChatId()) {
     if (!expectedChatId || getChatId() !== expectedChatId) return false;
     const conditions = getConditions(expectedChatId);
+    const enabledSignature = () => JSON.stringify(CONDITION_DEFS.map(def => getConditions(expectedChatId)?.[def.key]?.enabled !== false));
+    const enabledBaseline = enabledSignature();
+    const inputBaseline = JSON.stringify(getConditionRegenInputs(expectedChatId, true));
+    const reader=captureRumorReader(expectedChatId,{historical:true,
+        validateContext:()=>JSON.stringify(getConditionRegenInputs(expectedChatId,true))===inputBaseline&&enabledSignature()===enabledBaseline});
     for (const def of CONDITION_DEFS) {
-        if (getChatId() !== expectedChatId) return false;
+        if (!reader.validate()) return false;
         if (conditions?.[def.key]?.enabled === false) continue;
-        await regenCondition(def.key, def.label, { settingChange: true, expectedChatId });
+        if(!await regenCondition(def.key, def.label, { settingChange: true, expectedChatId, validateSharedContext:reader.validate }))return false;
     }
-    return getChatId() === expectedChatId;
+    return reader.validate();
 }
 
 /**
@@ -458,149 +498,7 @@ function toggleConditionEdit(condKey, showEdit) {
 // ── Communities UI ─────────────────────────────────────────────────────────
 
 function refreshCommunitiesUI() {
-    const container = document.getElementById('nwst-communities-container');
-    if (!container) return;
-
-    const chatId = getChatId();
-    const communities = getAllCommunities(chatId);
-
-    if (communities.length === 0) {
-        container.innerHTML = '<div class="nwst-nb-empty">No communities yet. Add one below or run a batch scan to auto-detect them.</div>';
-        return;
-    }
-
-    let html = '';
-    for (const com of communities) {
-        html += `
-        <div class="nwst-community-entry" data-community-id="${com.id}">
-            <div class="nwst-community-hdr nwst-community-toggle">
-                <div class="nwst-community-av" style="background:${com.avatarColors?.bg || '#EEEDFE'};color:${com.avatarColors?.text || '#3C3489'}">${escapeHTML(com.avatarInitials || '??')}</div>
-                <div style="flex:1">
-                    <div style="font-weight:500;font-size:13px">${escapeHTML(com.name)}</div>
-                    <div style="font-size:11px;color:#999">${escapeHTML(com.members || 'No members listed')}</div>
-                </div>
-                <span class="nwst-community-arrow" style="font-size:11px;color:#999">▸</span>
-                <button class="menu_button nwst-icon-btn nwst-community-edit-pencil" title="Edit">✎</button>
-            </div>
-            <div class="nwst-community-body">
-                <div class="nwst-community-summary-text">${renderCommunitySummary(com.summary)}</div>
-                <div class="nwst-community-edit-area" style="display:none;margin-top:8px">
-                    <div style="margin-bottom:8px">
-                        <label style="display:block;font-size:11px;color:#aaa;margin-bottom:2px">Community name</label>
-                        <input type="text" class="text_pole nwst-community-name-input" style="width:100%" value="${escapeHTML(com.name)}"
-                            placeholder="e.g. The King's Court">
-                    </div>
-                    <div style="margin-bottom:8px">
-                        <label style="display:block;font-size:11px;color:#aaa;margin-bottom:2px">Members (comma-separated character names)</label>
-                        <input type="text" class="text_pole nwst-community-members-input" style="width:100%" value="${escapeHTML(com.members)}"
-                            placeholder="e.g. Mira Vale, Alden Reed, Captain Rowan">
-                    </div>
-                    <div style="margin-bottom:8px">
-                        <label style="display:block;font-size:11px;color:#aaa;margin-bottom:2px">Summary</label>
-                        <textarea class="nwst-community-textarea" rows="3" style="width:100%" id="nwst-community-textarea-${com.id}">${escapeHTML(com.summary || '')}</textarea>
-                    </div>
-                    <div class="nwst-btn-row">
-                        <button class="menu_button nwst-btn nwst-community-save">Save</button>
-                        <button class="menu_button nwst-btn nwst-community-cancel">Cancel</button>
-                        <button class="menu_button nwst-btn-danger nwst-community-delete">Delete</button>
-                        <button class="editor_maximize nwst-expand-btn nwst-cond-popout" data-for="nwst-community-textarea-${com.id}" style="margin-left:4px;font-size:14px;color:#aaa" title="Open in popout">⛶</button>
-                    </div>
-                </div>
-                <div class="nwst-btn-row" style="margin-top:8px">
-                    <button class="menu_button nwst-btn-regen nwst-community-regen" data-community-id="${com.id}" title="Regenerate summary with Planning LLM">↺ Regen</button>
-                </div>
-            </div>
-        </div>`;
-    }
-
-    container.innerHTML = html;
-
-    // Wire community events
-    wireCommunityEvents();
-}
-
-// ── Wire community and global events ──────────────────────────────────────
-
-function wireCommunityEvents() {
-    // ── Expand/collapse toggle ─────────────────────────────────
-    document.querySelectorAll('.nwst-community-toggle').forEach(hdr => {
-        hdr.onclick = async function () {
-            const entry = this.closest('.nwst-community-entry');
-            const isOpen = entry.classList.toggle('nwst-open');
-            const arrow = entry.querySelector('.nwst-community-arrow');
-            if (arrow) arrow.textContent = isOpen ? '▾' : '▸';
-        };
-    });
-
-    // ── Edit pencil ───────────────────────────────────────────
-    document.querySelectorAll('.nwst-community-edit-pencil').forEach(btn => {
-        btn.onclick = async function (e) {
-            e.stopPropagation();
-            const entry = this.closest('.nwst-community-entry');
-            // Open the entry if collapsed
-            entry.classList.add('nwst-open');
-            const arrow = entry.querySelector('.nwst-community-arrow');
-            if (arrow) arrow.textContent = '▾';
-            // Show edit area, hide summary text
-            entry.querySelector('.nwst-community-summary-text').style.display = 'none';
-            entry.querySelector('.nwst-community-edit-area').style.display = 'block';
-        };
-    });
-
-    // ── Save ──────────────────────────────────────────────────
-    document.querySelectorAll('.nwst-community-save').forEach(btn => {
-        btn.onclick = async function (e) {
-            e.stopPropagation();
-            const entry = this.closest('.nwst-community-entry');
-            const comId = entry.getAttribute('data-community-id');
-            const nameInput = entry.querySelector('.nwst-community-name-input');
-            const membersInput = entry.querySelector('.nwst-community-members-input');
-            const textarea = entry.querySelector('.nwst-community-textarea');
-            if (textarea && comId) {
-                const chatId = getChatId();
-                const updates = {
-                    summary: textarea.value
-                };
-                if (nameInput) updates.name = nameInput.value;
-                if (membersInput) updates.members = membersInput.value;
-                await updateCommunity(chatId, comId, updates);
-                refreshCommunitiesUI();
-                nwstToast('Community saved.', 'success');
-            }
-        };
-    });
-
-    // ── Cancel ────────────────────────────────────────────────
-    document.querySelectorAll('.nwst-community-cancel').forEach(btn => {
-        btn.onclick = async function (e) {
-            e.stopPropagation();
-            refreshCommunitiesUI();
-        };
-    });
-
-    // ── Delete ────────────────────────────────────────────────
-    document.querySelectorAll('.nwst-community-delete').forEach(btn => {
-        btn.onclick = async function (e) {
-            e.stopPropagation();
-            const entry = this.closest('.nwst-community-entry');
-            const comId = entry.getAttribute('data-community-id');
-            const chatId = getChatId();
-            await deleteCommunity(chatId, comId);
-            refreshCommunitiesUI();
-            nwstToast('Community deleted.', 'info');
-        };
-    });
-
-    // ── Community Regen ───────────────────────────────────────
-    document.querySelectorAll('.nwst-community-regen').forEach(btn => {
-        btn.onclick = async function (e) {
-            e.stopPropagation();
-            const comId = this.getAttribute('data-community-id');
-            if (!comId) return;
-            await regenCommunitySummary(comId);
-        };
-    });
-
+    refreshCommunityPanel(regenCommunitySummary);
 }
 
 // ── Community Summary Regeneration via LLM ─────────────────────────────────
@@ -626,6 +524,7 @@ async function regenCommunitySummary(communityId) {
         return;
     }
 
+    if(community.locked===true&&!window.confirm('This community is locked. Regenerate its summary manually?'))return false;
     const settingContext = getSettingContext(chatId);
     const recentMessages = getRecentChatMessages(10);
 
@@ -647,8 +546,15 @@ async function regenCommunitySummary(communityId) {
 
     userPrompt += `Regenerate a durable analytical summary for "${community.name}" as a collective entity. Describe its structure, relationships, hierarchy, loyalties, fractures, shared pressures, reputation, objectives, and current collective posture. Absorb qualifying recent developments into those durable dynamics instead of retelling the scene.`;
 
+    const previous=JSON.stringify(community);
+    const sources=JSON.stringify(recentMessages.map(m=>[m.mes,m.is_user,m.is_system]));
+    const reader=captureRumorReader(chatId,{historical:true,validateContext:()=>JSON.stringify(getAllCommunities(chatId).find(c=>c.id===communityId))===previous
+        &&getSettingContext(chatId)===settingContext
+        &&JSON.stringify(getRecentChatMessages(10).map(m=>[m.mes,m.is_user,m.is_system]))===sources});
+    userPrompt+=reader.prompt(userPrompt);
+
     // Show loading
-    const entry = document.querySelector(`.nwst-community-entry[data-community-id="${communityId}"]`);
+    const entry = Array.from(document.querySelectorAll?.('.nwst-community-entry')??[]).find(el=>el.dataset.communityId===communityId);
     if (entry) entry.classList.add('nwst-loading');
 
     try {
@@ -657,8 +563,8 @@ async function regenCommunitySummary(communityId) {
             { role: 'user', content: userPrompt }
         ];
 
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
-        if (getChatId() !== chatId) {
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend:reader.validate });
+        if (!reader.validate()) {
             dlog('[NWST] Discarded stale community summary because the active chat changed.');
             return;
         }
@@ -668,7 +574,11 @@ async function regenCommunitySummary(communityId) {
         }
 
         const newSummary = response.trim();
-        await updateCommunitySummary(chatId, communityId, newSummary);
+        if(!reader.allow(recordText({...community,summary:newSummary}),'fact',recordText(community))){
+            reader.report();
+            return false;
+        }
+        await updateCommunity(chatId, communityId, {summary:newSummary},reader.validate);
         refreshCommunitiesUI();
         nwstToast(`Summary for "${community.name}" regenerated.`, 'success');
 
@@ -681,65 +591,8 @@ async function regenCommunitySummary(communityId) {
 }
 
 function wireWorldStateEvents() {
-    // Add community button
     const addBtn = document.getElementById('nwst-community-add');
-    if (addBtn) {
-        addBtn.onclick = async () => {
-            const chatId = getChatId();
-            await addCommunity(chatId, {
-                name: 'New Community',
-                members: '',
-                summary: ''
-            });
-            refreshCommunitiesUI();
-            nwstToast('Community added. Edit to set name, members, and summary.', 'info');
-        };
-    }
-}
-
-// ── Render community summary as formatted HTML ────────────────────────────────
-
-function renderCommunitySummary(summary) {
-    if (!summary || summary.trim() === '') {
-        return '<span style="color:#999;font-style:italic">No summary yet.</span>';
-    }
-
-    const lines = summary.split('\n');
-    let overviewLines = [];
-    let bulletLines = [];
-    let inBullets = false;
-
-    for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('\u2022') || trimmed.startsWith('- ')) {
-            inBullets = true;
-            bulletLines.push(trimmed.replace(/^[\u2022\-]\s*/, '').trim());
-        } else if (trimmed.length > 0 && !inBullets) {
-            overviewLines.push(trimmed);
-        }
-    }
-
-    if (bulletLines.length === 0 && summary.includes('\u2022')) {
-        const parts = summary.split('\u2022');
-        overviewLines = [parts[0].trim()];
-        bulletLines = parts.slice(1).map(p => p.trim()).filter(p => p.length > 0);
-    }
-
-    let html = '';
-    if (overviewLines.length > 0) {
-        html += `<p style="margin:0 0 10px 0;line-height:1.6">${escapeHTML(overviewLines.join(' '))}</p>`;
-    }
-    if (bulletLines.length > 0) {
-        html += '<ul style="margin:0;padding:0;list-style:none">';
-        for (const bullet of bulletLines) {
-            html += `<li style="display:flex;align-items:flex-start;gap:8px;padding:4px 0;line-height:1.5;border-top:0.5px solid rgba(128,128,128,0.15)">` +
-                    `<span style="flex-shrink:0;color:var(--SmartThemeQuoteColor,#7F77DD);margin-top:2px">\u2022</span>` +
-                    `<span>${escapeHTML(bullet)}</span>` +
-                    `</li>`;
-        }
-        html += '</ul>';
-    }
-    return html || `<span>${escapeHTML(summary)}</span>`;
+    if (addBtn) addBtn.onclick = openNewCommunity;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────

@@ -1,3 +1,11 @@
+import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain} from './initializationRecovery.js';
+import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT, detectedTimingContextSignature} from './detectedEventTiming.js';
+import { makePublicContinuityAdmission, admitsPublicEvent } from './publicContinuity.js';
+import { scannerHandoffPending, deferScannerHandoff } from '../lib/scannerHandoff.js';
+import { runInitialization, isInitializationRunning, ownsInitialization, captureInitializationBoundary } from './initialization.js';
+import { readerNarrativeSources } from './rumorGuard.js';
+import { captureRumorReader, recordText } from './rumorReader.js';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
 import { hasExplicitNarrativeEvidence } from './persistentEvidence.js';
 /* eslint-disable */
 // =============================================================================
@@ -18,14 +26,14 @@ import { hasExplicitNarrativeEvidence } from './persistentEvidence.js';
 
 import { generateWithProfile } from './connections.js';
 import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.88';
+import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
 import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js';
 import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js';
-import { getTrackedEvents } from '../data/events.js';
+import { getTrackedEvents, getAllEvents } from '../data/events.js';
 import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js';
 import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js';
 import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js';
-import { getAllCommunities, updateCommunitySummary, updateCommunityMembers, addCommunity } from '../data/communities.js';
+import { getAllCommunities, updateCommunity, addCommunity } from '../data/communities.js';
 import { resolveProfile } from './connections.js';
 import { runConsistencyCheck } from './narrativeConsistency.js';
 import { runNotebookReconcile } from './notebookReconcile.js';
@@ -36,9 +44,9 @@ import { dlog } from "../lib/debug.js";
 import { completeEventParticipants } from './eventParticipants.js';
 import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
 import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js';
-import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.3.88';
-import { getChatData, setChatData } from '../data/storage.js';
-import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js';
+import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.3.92';
+import { getChatData, setChatData, setAllChatData } from '../data/storage.js';
+import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js?v=1.3.92';
 import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js';
 import { isRedundantPersistentState } from './eventNovelty.js';
 
@@ -82,6 +90,9 @@ let _lastScanRangeStart = null;
 let _lastScanRangeEnd = null;
 let _pauseCadenceSnapshot = null; // Frozen per-chat cadence coordinates while Pause is active
 let _scannerStateChatId = null;
+let scannerOwnerScope = null;
+let pendingHandoffDrain = null;
+const scannerOwnsActive = () => !scannerHandoffPending() && !!scannerOwnerScope && isChatScopeActive(scannerOwnerScope);
 
 // ── Scanner state persistence (survives page reload) ──────────────────────
 // Saves the scanner's cadence position to chatMetadata so reloading the page
@@ -108,11 +119,9 @@ async function awaitForChat(promise, scope) {
     return value;
 }
 
-function saveScannerState() {
-    const expectedChatId = getChatId();
-    if (!expectedChatId) return;
-    try {
-        const snapshot = {
+let pendingScannerStateSave = Promise.resolve();
+function scannerStateSnapshot() {
+    return {
             messageCountAtLastScan,
             messageCountAtLastSidecar,
             warmupMessageCount,
@@ -129,12 +138,21 @@ function saveScannerState() {
             lastScanRangeStart: _lastScanRangeStart,
             lastScanRangeEnd: _lastScanRangeEnd
         };
-        // Keep callers non-blocking, but route the write through the guarded
-        // storage layer so a chat switch cannot persist this state elsewhere.
-        setChatData(expectedChatId, 'scannerState', snapshot).catch(e => {
-            dlog('[NWST Scanner] Cadence state save failed:', e);
-        });
-    } catch (e) { /* non-fatal */ }
+}
+function saveScannerState() {
+    const owner = scannerOwnerScope;
+    const expectedChatId = owner?.chatId;
+    if (!expectedChatId || !scannerOwnsActive()||initializationUncertain(owner?.metadataRef)) return Promise.resolve();
+    const snapshot=scannerStateSnapshot();
+    const valid=()=>scannerOwnerScope===owner&&scannerOwnsActive()&&!initializationUncertain(owner?.metadataRef);
+    // Serialize snapshots before submitting them to native guarded storage.
+    // Taking the storage CAS baseline before a preceding scanner save settles
+    // would reject our own later cursor. Never retarget a queued snapshot.
+    pendingScannerStateSave=Promise.resolve(pendingScannerStateSave).catch(()=>{}).then(async()=>{
+        if(!valid())return;
+        await setChatData(expectedChatId,'scannerState',snapshot,valid);
+    }).catch(e=>dlog('[NWST Scanner] Cadence state save failed:',e));
+    return pendingScannerStateSave;
 }
 
 function loadScannerState() {
@@ -146,7 +164,7 @@ function loadScannerState() {
 
 function normalizeScannerStateForPause(savedState = null, currentCount = getCurrentMessageCount()) {
     const chatId = getChatId();
-    const hasCurrentModuleState = Boolean(chatId && _scannerStateChatId === chatId);
+    const hasCurrentModuleState = Boolean(chatId && _scannerStateChatId === chatId && scannerOwnsActive());
     const stored = savedState && typeof savedState === 'object' ? { ...savedState } : {};
 
     // When this chat owns the live module state, prefer it over persisted
@@ -233,7 +251,7 @@ export async function freezeScannerCadence() {
     stored.pauseCadenceSnapshot = snapshot;
     _pauseCadenceSnapshot = { ...snapshot };
 
-    if (_scannerStateChatId === chatId) {
+    if (_scannerStateChatId === chatId && scannerOwnsActive()) {
         messageCountAtLastScan = stored.messageCountAtLastScan;
         messageCountAtLastSidecar = stored.messageCountAtLastSidecar;
         warmupMessageCount = stored.warmupMessageCount;
@@ -296,6 +314,7 @@ export async function resumeScannerCadence() {
     await setChatData(chatId, 'scannerState', stored);
 
     _scannerStateChatId = chatId;
+    scannerOwnerScope = captureChatScope();
     messageCountAtLastScan = stored.messageCountAtLastScan;
     messageCountAtLastSidecar = stored.messageCountAtLastSidecar;
     warmupMessageCount = stored.warmupMessageCount;
@@ -346,9 +365,9 @@ function markScanSuccess(rangeStart, rangeEnd) {
 
 export function getScannerHealth() {
     const liveCount = getCurrentMessageCount();
-    const persisted = isPaused() ? normalizeScannerStateForPause(loadScannerState(), liveCount) : null;
+    const persisted = (isPaused() || !scannerOwnsActive()) ? normalizeScannerStateForPause(loadScannerState(), liveCount) : null;
     const pauseSnapshot = isPaused()
-        ? (_pauseCadenceSnapshot || persisted?.pauseCadenceSnapshot || null)
+        ? ((scannerOwnsActive()?_pauseCadenceSnapshot:null) || persisted?.pauseCadenceSnapshot || null)
         : null;
     const currentCount = pauseSnapshot ? Math.max(0, Number(pauseSnapshot.liveCount) || 0) : liveCount;
     const healthLastScan = pauseSnapshot
@@ -365,12 +384,17 @@ export function getScannerHealth() {
     const backlog = Math.max(0, currentCount - healthLastScan);
     const messagesSinceWarmup = Math.max(0, currentCount - healthWarmupBase);
     const floor = Math.max(1, getScanMinimumMessages());
+    const recoveryMeta=captureChatScope()?.metadataRef;
+    const recoveryUncertain=initializationUncertain(recoveryMeta);
+    const recoveryPending=pendingInitialization(recoveryMeta?.['nwst:'+INITIALIZATION_KEY]);
     let status = 'healthy';
     let nextIn = Math.max(0, frequency - backlog);
 
     if (!isEnabled()) status = 'disabled';
     else if (isPaused()) status = 'paused';
-    else if (isScanning) status = 'scanning';
+    else if (scannerHandoffPending()||isScanning||isInitializationRunning()) status = 'scanning';
+    else if(recoveryUncertain){status='recovery-uncertain';nextIn=0;}
+    else if(recoveryPending){status='recovery-pending';nextIn=0;}
     else if (healthPhase === 'warmup') {
         status = 'warmup';
         nextIn = Math.max(0, floor - messagesSinceWarmup);
@@ -394,9 +418,9 @@ export function getScannerHealth() {
         scanFrequency: frequency,
         warmupProgress: healthPhase === 'warmup' ? messagesSinceWarmup : null,
         warmupFloor: floor,
-        groundingComplete: healthPhase === 'cadence' || groundingComplete,
-        bootstrapMode,
-        bootstrapHistoryStart,
+        groundingComplete: persisted ? persisted.groundingComplete : healthPhase === 'cadence' || groundingComplete,
+        bootstrapMode:persisted?.bootstrapMode||bootstrapMode,
+        bootstrapHistoryStart:persisted?persisted.bootstrapHistoryStart:bootstrapHistoryStart,
         lastSuccessAt: _lastScanSuccessAt,
         lastSuccessMessageCount: _lastScanSuccessCount,
         lastFailureAt: _lastScanFailureAt,
@@ -447,7 +471,8 @@ WHAT YOU DO:
    Do NOT turn a completed action, current scene activity, status report, arrival, surveillance/reconnaissance already performed, confrontation already underway, or recap into an Event.
    A sentence may contain future-looking intent and still be ineligible if later text in the same scan window shows the action occurring, being cancelled, or becoming moot. Read the window chronologically and use the latest state.
    Internal thoughts count only when they contain a concrete future commitment or decision that remains live. A wish, fear, possibility, prediction, assessment, or description of what someone is currently doing is not a plan.
-   For every candidate, quote the shortest exact clause that proves the action is both future-facing and still unfulfilled in futureEvidence. If no such clause exists, DO NOT return the candidate.
+   ${DETECTED_TIMING_PROMPT}
+   For every candidate, quote the exact action clause within the full semanticAuthority proposition that proves the action is both future-facing and still unfulfilled in futureEvidence. If no such clause exists, DO NOT return the candidate.
 
 2B. PERSISTENT EVENT DETECTION — propose only genuinely durable ongoing pressures/states that should remain tracked until an explicit textual condition ends them.
    - Persistent is NOT a vague unresolved-thread bucket. Do not propose ordinary appointments, one-time plans, current scene activity, moods, or questions.
@@ -526,9 +551,11 @@ RESPONSE FORMAT — valid JSON only:
       "title": "Brief label",
       "description": "What was explicitly stated or clearly implied",
       "tier": "immediate" | "week" | "month" | "undetermined",
-      "scheduledDate": "Concrete date/day when stated or clearly implied; null otherwise",
+      "scheduledDate": null,
+      "temporalEvidence": {"expression":"exact timing clause","kind":"relative|calendar|explicit|window|conditional|unresolved"},
       "participants": ["Every named NPC directly involved; REQUIRED and non-empty"],
-      "futureEvidence": "Exact short quote proving this remains an unfulfilled future commitment at the end of the scan window",
+      "futureEvidence": "Exact action clause within the full semanticAuthority proposition",
+      "semanticAuthority": {"proposition":"","actor":"","actuality":"asserted|conditional|question|conjecture|denial|hypothetical|unresolved","frame":"present|dated|relative_past|absolute_target|unresolved","frameEvidence":""},
       "detectedFrom": "brief grounding reference"
     }
   ],
@@ -660,6 +687,7 @@ COMMUNITIES:
 - A Community summary describes the group's durable structure, relationships, hierarchy, loyalties, fractures, collective pressures, reputation, objectives, and current collective posture.
 - Recent events may CHANGE that durable state, but must be absorbed into the group dynamic rather than narrated as a scene recap.
 - Update only when something lasting changed: membership/status, trust, hierarchy, alliance, fracture, collective objective, shared pressure, or group posture.
+- Return memberRoles for specific established community titles, with exact member name, role and a verbatim supporting quote from the current narrative evidence. Use only an entire current NARRATION message consisting of a single direct affirmative statement explicitly connecting the named person, title and exact Community (e.g. Mara Ives is the Clerk of Garden Club.). Copy the entire message verbatim; never extract a sentence from a longer message, document, dialogue, attributed, remembered, conditional, hypothetical, uncertain or refuted claim. Omit unsupported or unknown roles; preserve existing titles.
 - Include a COMPLETE comma-separated member list when membership/status changed. Preserve useful status annotations such as "(suspended)" when supported.
 - Do not remove a member merely because they did not appear in the recent window.
 - Avoid duplicate Communities. Similar membership alone does not prove two differently named groups are the same.
@@ -688,6 +716,7 @@ RESPONSE FORMAT — valid JSON only:
       "name": "EXACT existing Community name, or a genuinely new Community name",
       "update": true,
       "members": "complete member list if membership/status changed; otherwise empty string",
+      "memberRoles": [{"name":"exact roster name","role":"specific affiliation title","evidence":"entire verbatim direct narration message"}],
       "summary": "Durable collective-state summary, not a plot recap"
     }
   ],
@@ -698,6 +727,31 @@ A GROUNDED evidence list must look like:
 "evidenceRefs": ["M4", "M7"]
 
 If nothing qualifies, return {"noChanges": true}.`;
+
+// Use one guarded native write for summary and membership, including the
+// duplicate-name merge path inside addCommunity.
+async function applyCommunityProposal(chatId, proposal, existing, guard, historical=true, evidenceMessages=[], additiveRecovery=false) {
+    guard.assert();
+    if(getChatData(chatId,'characterLibraryControls')?.communityAutomatic===false||existing?.locked===true)return null;
+    const updates={summary:String(proposal.summary).trim()};
+    // Role proposals are untrusted. Carry the complete current source window
+    // separately (never persist it or accept source metadata from the model).
+    // The canonical membership writer checks the source and actual target.
+    const memberRoles=historical?[]:(Array.isArray(proposal.memberRoles)?proposal.memberRoles:[])
+        .filter(r=>r&&typeof r.name==='string'&&typeof r.role==='string'&&r.role.trim()&&r.role.length<=240&&typeof r.evidence==='string')
+        .map(({name,role,evidence})=>({name,role,evidence}));
+    const roleEvidenceMessages=memberRoles.length?evidenceMessages.map(m=>({
+        mes:m?.mes,is_user:m?.is_user,is_system:m?.is_system,extra:{...m?.extra}
+    })):[];
+    if(typeof proposal.members==='string'&&proposal.members.trim())updates.members=proposal.members.trim();
+    if(existing){
+        const baseline=JSON.stringify(existing);
+        const valid=()=>guard.validate()&&JSON.stringify(getAllCommunities(chatId).find(c=>c.id===existing.id))===baseline;
+        return await updateCommunity(chatId,existing.id,updates,valid,{automatic:true,historical,memberRoles,roleEvidenceMessages});
+    }
+    return await addCommunity(chatId,{name:String(proposal.name).trim(),members:'',...updates},guard.validate,
+        prior=>!additiveRecovery&&prior.locked!==true&&allowRumorWrite(guard,rumorFields(proposal),'fact',rumorFields(prior)),{automatic:true,historical,memberRoles,roleEvidenceMessages});
+}
 
 // ── Community synthesis prompt (dedicated, richer pass) ───────────────────
 
@@ -748,8 +802,9 @@ OUTPUT FORMAT — respond with a JSON array only, no markdown fences, no explana
   }
 ]`;
 
-export function startScanner() {
-    if (scanTimer) return;
+export function startScanner(handoff = null) {
+    if (scanTimer || scannerHandoffPending()) return;
+    scannerOwnerScope = captureChatScope();
 
     const chatId = getChatId();
     _scannerStateChatId = chatId || null;
@@ -831,8 +886,8 @@ export function startScanner() {
         // not silently counted as warmup progress.
         groundingComplete = false;
         scanPhase = 'warmup';
-        warmupMessageCount = currentCount;
-        messageCountAtLastSidecar = currentCount;
+        warmupMessageCount = handoff ? Math.min(currentCount,handoff.count) : currentCount;
+        messageCountAtLastSidecar = warmupMessageCount;
         bootstrapMode = currentCount > 0 ? 'preexisting' : 'fresh';
         dlog(`[NWST Scanner] Starting ${bootstrapMode} warmup at narrative msg ${warmupMessageCount} (floor: ${getScanMinimumMessages()} new messages).`);
     }
@@ -895,9 +950,16 @@ export function stopScanner() {
     emitScannerHealth();
 }
 
-export function restartScanner() {
+export async function restartScanner(handoff = null) {
     stopScanner();
-    startScanner();
+    startScanner(handoff);
+    if(handoff && scannerOwnsActive() && (handoff.deferred || getCurrentMessageCount()>handoff.count)) {
+        // Use the persisted cadence cursor; never treat the deferred suffix as
+        // already consumed. The ordinary floor/cap rules still apply.
+        if(isScanning){pendingHandoffDrain=scannerOwnerScope;return;}
+        await checkAndScan();
+        await pendingScannerStateSave;
+    }
 }
 
 /**
@@ -905,26 +967,70 @@ export function restartScanner() {
  * Immediately transitions to cadence phase without running an initial scan —
  * batch scan already did the grounding pass.
  */
-export function notifyBatchScanComplete() {
-    const currentCount = getCurrentMessageCount();
+async function completeGrounding(mode, currentCount, token, validateBoundary, recovery=null) {
+    const valid = () => !scannerHandoffPending() && ownsInitialization(token) && typeof validateBoundary === 'function' &&
+        validateBoundary() && Number.isSafeInteger(currentCount) && currentCount > 0 &&
+        currentCount <= getCurrentMessageCount();
+    if (!valid()) return false;
+    const chatId = getChatId();
+    await pendingScannerStateSave;
+    if (!valid()) return false;
+    const snapshot = {
+        ...(scannerOwnsActive()?scannerStateSnapshot():normalizeScannerStateForPause(loadScannerState())),
+        groundingComplete: true, scanPhase: 'cadence',
+        messageCountAtLastScan: currentCount, messageCountAtLastSidecar: currentCount,
+        lastScanFailureCount: 0, lastScanFailureReason: ''
+    };
+    if (mode === 'batch') Object.assign(snapshot, {
+        bootstrapMode: 'batch', bootstrapHistoryStart: null, warmupMessageCount: currentCount
+    });
+    // The sidecar coordinate is its scheduling baseline, not a claim that
+    // its independent scene-comprehension model has read the deferred suffix.
+    if (isPaused()) snapshot.pauseCadenceSnapshot = {
+        liveCount: getCurrentMessageCount(), messageCountAtLastScan: currentCount,
+        messageCountAtLastSidecar: currentCount, warmupMessageCount: snapshot.warmupMessageCount,
+        scanPhase: 'cadence', groundingComplete: true, bootstrapMode: snapshot.bootstrapMode,
+        bootstrapHistoryStart: snapshot.bootstrapHistoryStart, lastScanFailureCount: 0
+    };
+    try {
+        if(recovery){
+            // One native carrier commits cadence and its matching durable receipt.
+            await setAllChatData(chatId,{scannerState:snapshot,[INITIALIZATION_KEY]:recovery.completed},
+                {[INITIALIZATION_KEY]:recovery.expected},valid);
+        }else await setChatData(chatId, 'scannerState', snapshot, valid);
+    } catch (error) {
+        dlog('[NWST Scanner] Initialization boundary save failed:', error);
+        return false;
+    }
+    if (!valid()) return false;
+    _scannerStateChatId = chatId;
+    // Keep the same live owner identity through completion. Replacing it
+    // would invalidate the Initial Scan's own lease after its durable commit.
+    if (!scannerOwnsActive()) scannerOwnerScope = captureChatScope();
     groundingComplete = true;
     scanPhase = 'cadence';
-    bootstrapMode = 'batch';
-    bootstrapHistoryStart = null;
-    warmupMessageCount = currentCount;
+    bootstrapMode = snapshot.bootstrapMode;
+    bootstrapHistoryStart = snapshot.bootstrapHistoryStart;
+    warmupMessageCount = snapshot.warmupMessageCount;
     messageCountAtLastScan = currentCount;
     messageCountAtLastSidecar = currentCount;
+    _pauseCadenceSnapshot = snapshot.pauseCadenceSnapshot;
     _lastScanFailureCount = 0;
     _lastScanFailureReason = '';
-    dlog('[NWST Scanner] Batch scan completed — grounding marked complete and cadence begins from the current narrative boundary.');
-    saveScannerState();
     emitScannerHealth();
+    return true;
+}
+
+export async function notifyBatchScanComplete(analyzedEnd, token, validateBoundary, recovery=null) {
+    if (!await completeGrounding('batch', analyzedEnd, token, validateBoundary,recovery)) return false;
+    dlog('[NWST Scanner] Batch scan completed — cadence begins at analyzed narrative boundary ' + analyzedEnd);
+    return true;
 }
 
 // ── Scan check ────────────────────────────────────────────────────────────
 
 async function refreshHiddenIntentionsBeforeGeneration() {
-    if (!isEnabled() || isPaused() || !groundingComplete) return;
+    if (!scannerOwnsActive() || !isEnabled() || isPaused() || !groundingComplete) return;
     const invocationChatId = getChatId();
     if (!invocationChatId) return;
 
@@ -933,19 +1039,60 @@ async function refreshHiddenIntentionsBeforeGeneration() {
         // exact narrative turn first, then refresh only scene-relevant stale
         // executable plans. The event emitter awaits this promise before ST
         // proceeds into generation, so the next model prompt sees fresh HI.
+        const owner=scannerOwnerScope;
         await markLatestMessageForHiddenIntentions(invocationChatId);
+        if(scannerOwnerScope!==owner||!scannerOwnsActive())return;
         await maybeRefreshHiddenIntentionsForPrompt(getCurrentMessageCount());
     } catch (e) {
         dlog('[NWST Scanner] Pre-generation Hidden Intentions freshness check failed (non-fatal):', e);
     }
 }
 
-async function checkAndScan() {
-    if (!isEnabled() || isPaused() || isScanning) { emitScannerHealth(); return; }
+export async function resumeInitialScan(){
+    if(isPaused()||!isEnabled()){nwstToast('Enable and unpause NWST before resuming Initial Scan.','warning');return false;}
+    return checkAndScan(true);
+}
+// User-confirmed abandonment only; no continuity fields are deleted. A new
+// warmup starts at the current narrative count rather than replaying the old
+// partially applied boundary. Never abandon an uncertain native receipt.
+export async function abandonInitializationCheckpoint(){
+    const scope=captureChatScope(),chatId=scope?.chatId;
+    if(!chatId||isScanning||isInitializationRunning()||initializationUncertain(scope?.metadataRef))return false;
+    const original=getChatData(chatId,INITIALIZATION_KEY);
+    if(!pendingInitialization(original))return false;
+    const restart=!!scanTimer;
+    stopScanner();
+    try{
+        await pendingScannerStateSave;
+        if(!isExpectedChat(scope))return false;
+        const count=getCurrentMessageCount();
+        const next={scanPhase:'warmup',groundingComplete:false,bootstrapMode:count?'preexisting':'fresh',warmupMessageCount:count,messageCountAtLastScan:0,messageCountAtLastSidecar:count};
+        await setAllChatData(chatId,{[INITIALIZATION_KEY]:null,scannerState:next},{[INITIALIZATION_KEY]:original},()=>isExpectedChat(scope)&&!isInitializationRunning()&&!initializationUncertain(scope.metadataRef));
+        nwstToast('Checkpoint discarded; saved records retained. New warmup starts from the current message.','info');
+        return true;
+    }catch(error){dlog('[NWST Initialization] Checkpoint discard failed:',error);return false;}
+    finally{if(restart&&isExpectedChat(scope))startScanner();}
+}
+
+async function checkAndScan(explicitResume=false) {
+    if(!scannerOwnsActive()){deferScannerHandoff();return;}
+    const invocationOwner=scannerOwnerScope;
+    const ownerValid=()=>scannerOwnerScope===invocationOwner&&scannerOwnsActive();
+    if (!isEnabled() || isPaused() || isScanning || isInitializationRunning()) { emitScannerHealth(); return; }
 
     const invocationChatId = getChatId();
     if (!invocationChatId) return;
     const currentCount = getCurrentMessageCount();
+    const recoveryRecord=getChatData(invocationChatId,INITIALIZATION_KEY);
+    const resuming=pendingInitialization(recoveryRecord);
+    if(initializationUncertain(invocationOwner?.metadataRef)){
+        if(explicitResume===true)nwstToast('Initialization save result is uncertain. Reopen this chat before retrying.','warning');
+        return;
+    }
+    if(resuming&&recoveryRecord.mode!=='initial'){
+        if(explicitResume===true)nwstToast('Resume the interrupted Batch Scan from Settings.','warning');
+        return;
+    }
     emitScannerHealth();
 
     // Auxiliary automatic LLM work must not outrun the main grounding pass.
@@ -960,6 +1107,7 @@ async function checkAndScan() {
         } catch (e) {
             dlog('[NWST Scanner] Hidden Intentions activity marker failed (non-fatal):', e);
         }
+        if(!ownerValid())return;
         queueHiddenIntentionsPromptFreshnessCheck({ currentCount, isScannerBusy: () => isScanning });
         queueHiddenIntentionsCadenceCheck({ currentCount, isScannerBusy: () => isScanning });
 
@@ -983,11 +1131,11 @@ async function checkAndScan() {
         const messagesSinceStart = Math.max(0, currentCount - warmupMessageCount);
         const floor = getScanMinimumMessages();
 
-        if (messagesSinceStart < floor) {
+        if (!resuming && messagesSinceStart < floor) {
             dlog(`[NWST Scanner] Warmup: ${messagesSinceStart}/${floor} new narrative messages (${bootstrapMode}).`);
             return;
         }
-        if (_lastScanFailureCount > 0 && (currentCount - _lastScanFailureCount) < 3) {
+        if (explicitResume!==true && _lastScanFailureCount > 0 && (currentCount - _lastScanFailureCount) < 3) {
             return;
         }
 
@@ -996,8 +1144,16 @@ async function checkAndScan() {
         const historyToInclude = warmupMessageCount > 0
             ? Math.min(PREEXISTING_BOOTSTRAP_HISTORY, historyBudget, warmupMessageCount)
             : 0;
-        const initialStart = Math.max(0, currentCount - newMessageSpan - historyToInclude);
-        const initialWindow = Math.min(MAX_SCAN_WINDOW, currentCount - initialStart);
+        const scope = captureChatScope();
+        const live=getMessagesFromRange(0,currentCount);
+        if(initializationUncertain(scope?.metadataRef)||(resuming&&!recoverableBoundary(recoveryRecord,'initial',scope,live))){
+            if(explicitResume===true)nwstToast('Initialization recovery held. Reopen after an uncertain save, or review changed history before starting another initialization. Saved records are retained.','warning');
+            dlog('[NWST Initialization] Recovery held: changed history or uncertain native save.');
+            return;
+        }
+        const analyzedEnd=resuming?recoveryRecord.end:currentCount;
+        const initialStart = resuming?recoveryRecord.start:Math.max(0, currentCount - newMessageSpan - historyToInclude);
+        const initialWindow = Math.min(MAX_SCAN_WINDOW, analyzedEnd - initialStart);
         bootstrapHistoryStart = initialStart;
 
         dlog(`[NWST Scanner] Warmup complete (${messagesSinceStart} new messages). Grounding from narrative ${initialStart}..${currentCount} (${historyToInclude} historical + ${newMessageSpan} new).`);
@@ -1007,38 +1163,111 @@ async function checkAndScan() {
                 : 'Initial world-state grounding started. This can take a long time to process.',
             stillRunningMessage: 'Initial world-state grounding is still running. The LLM is still working; the scan is just taking a while.',
         });
-        let initialOk;
+        const epoch = getStoryOperationEpoch(invocationChatId);
+        const valid = () => ownerValid() && isExpectedChat(scope) && !getActiveStoryOperation(invocationChatId) && !initializationUncertain(scope?.metadataRef) && getStoryOperationEpoch(invocationChatId) === epoch;
+        const boundary = captureInitializationBoundary(live.slice(0,analyzedEnd), () => getMessagesFromRange(0, analyzedEnd));
+        const initialBoundaryValid = () => boundary.validate() && !isPaused() && isEnabled();
+        let outcome;
+        let warmupTimingProposals=[],journal;
+        const initializationReport = { mode: 'initial', home: 'not reached', hiddenIntentions: 'ordinary cadence only' };
         try {
-            initialOk = await runScan(initialWindow, initialStart);
+            outcome = await runInitialization({
+                mode: 'initial',
+                validate: valid,
+                ground: async lease => {
+                    const {prepareInitializationSecrets}=await import('./batchScan.js');
+                    const guard=()=>lease.isCurrent()&&initialBoundaryValid()&&(!journal||journal.matches());
+                    journal=makeInitializationJournal({chatId:invocationChatId,mode:'initial',scope,boundary,start:initialStart,read:getChatData,write:setChatData,valid:guard,source:()=>initializationSources(invocationChatId,getChatData)});
+                    await journal.begin();
+                    if(!await journal.step('secrets',()=>prepareInitializationSecrets(invocationChatId,boundary.messages.slice(initialStart,boundary.end),guard))){await journal.releaseUnchangedBeforeGrounding();return false;}
+                    if(!journal.record.beforePending)await journal.store('beforePending',(getChatData(invocationChatId,'pendingEvents')||[]).map(e=>e.id));
+                    const before=new Set(journal.record.beforePending);
+                    if(!await journal.step('scanner',async({recovering,interrupted})=>{
+                        const ok=(await runScan(initialWindow, initialStart, lease.token, guard, recovering&&interrupted))===true;
+                        if(!ok)return false;
+                        return {additiveRecovery:recovering&&interrupted,proposals:(getChatData(invocationChatId,'pendingEvents')||[])
+                            .filter(e=>!before.has(e.id)&&e.isNPC===true&&e.npcOrigin==='detected'&&e.detectedTimingResolved===false&&e.futureEvidence)
+                            .map(e=>({id:e.id,snapshot:JSON.stringify(e)}))};
+                    })){await journal.releaseUnchangedBeforeGrounding();return false;}
+                    warmupTimingProposals=journal.record.steps.scanner?.detail?.proposals||[];
+                    if(journal.record.steps.scanner?.detail?.additiveRecovery)initializationReport.scanner='additive recovery; destructive maintenance deferred';
+                    return true;
+                },
+                finalize: async lease => {
+                    lease.assertCurrent();
+                    const { initializeHomeFromNarrative, initializeDomainsFromNarrative, initializeCharactersFromNarrative, saveInitializationSnapshot } = await import('./batchScan.js');
+                    lease.assertCurrent();
+                    try {
+                        const messages = boundary.messages.slice(initialStart, boundary.end);
+                        const validate = () => lease.isCurrent() && initialBoundaryValid()&&journal.matches();
+                        if (!await journal.step('home',async()=>await initializeHomeFromNarrative(invocationChatId,messages,validate,initializationReport)?{...initializationReport,deferred:initializationReport.home==='deferred'}:false)) return false;
+                        Object.assign(initializationReport,journal.record.steps.home?.detail||{});
+                        // Warmup can detect a plan before Home has established its
+                        // calendar. Re-resolve only unchanged proposals from this
+                        // exact grounding operation against the captured boundary.
+                        if(!await journal.step('timing',async()=>{
+                        if(warmupTimingProposals.length){
+                            const pending=getChatData(invocationChatId,'pendingEvents')||[];
+                            const baseline=JSON.stringify(pending);
+                            const day=getWorldState(invocationChatId).currentDay,cfg=getCalendarConfig(invocationChatId);
+                            const chronology=detectedTimingContextSignature(day,cfg);
+                            const next=pending.map(e=>{
+                                if(!warmupTimingProposals.some(p=>p.id===e.id&&p.snapshot===JSON.stringify(e)))return e;
+                                return resolveDetectedEventTiming(e,messages,day,cfg);
+                            });
+                            if(JSON.stringify(next)!==baseline){
+                                await setChatData(invocationChatId,'pendingEvents',next,()=>validate()&&
+                                    JSON.stringify(getChatData(invocationChatId,'pendingEvents')||[])===baseline&&
+                                    detectedTimingContextSignature(getWorldState(invocationChatId).currentDay,getCalendarConfig(invocationChatId))===chronology);
+                            }
+                        }
+                        return true;
+                        }))return false;
+                        if (!await journal.step('domains',()=>initializeDomainsFromNarrative(invocationChatId, messages, validate,{secretsPrepared:true}))) return false;
+                        if(!await journal.step('characters',()=>initializeCharactersFromNarrative(invocationChatId,messages,validate)))return false;
+                        return await journal.step('snapshot',()=>saveInitializationSnapshot(invocationChatId,'initial_scan',boundary.end,validate));
+                    } catch (error) {
+                        dlog('[NWST Scanner] Initial frontend setup failed:', error);
+                        if (lease.isCurrent() && initialBoundaryValid()) nwstToast('Initial world setup failed. Warmup will retry.', 'warning');
+                        return false;
+                    }
+                },
+                complete: async lease => {
+                    lease.assertCurrent();
+                    if (!await completeGrounding('initial', boundary.end, lease.token, initialBoundaryValid,{expected:journal.record,completed:journal.completed(initializationReport)})) return false;
+                    dlog('[NWST Initialization] Completed stages:', {...initializationReport, excluded: 'Starting Date assignment, Rumor Mill generation, Severe Weather rolls, ART, optional configuration'});
+                    dlog(`[NWST Scanner] Initial grounding complete (${bootstrapMode}); cadence begins at msg ${boundary.end}.`);
+                    return true;
+                }
+            });
+        } catch(error){
+            dlog('[NWST Scanner] Initialization checkpoint failed:',error);
+            if(valid())nwstToast('Initial setup interrupted. Saved stages retained; retry from Settings or continue warmup.','warning');
+            outcome={status:'failed'};
         } finally {
             stopWarmupReminder();
         }
-        if (initialOk === SCAN_ABORTED_CHAT_CHANGE || getChatId() !== invocationChatId) {
-            dlog('[NWST Scanner] Initial scan cancelled because the active chat changed.');
+        if(isExpectedChat(scope)&&initializationUncertain(scope?.metadataRef)){
+            nwstToast('Initialization save result uncertain. Reopen this chat before retrying.','warning');return;
+        }
+        if (outcome.status === 'stale' || outcome.status === 'busy' || !valid()) {
+            dlog('[NWST Scanner] Initial scan cancelled or deferred.');
             return;
         }
-
-        if (!initialOk) {
-            // A failed bootstrap is NOT grounding. Stay in warmup and retry
-            // after a short message backoff instead of silently entering cadence.
+        if (outcome.status !== 'complete') {
             groundingComplete = false;
             scanPhase = 'warmup';
             _lastScanFailureCount = currentCount;
+            _lastScanFailureReason = 'Initial grounding interrupted; resume initialization from Settings.';
+            _lastScanFailureAt = Date.now();
             saveScannerState();
             emitScannerHealth();
+            nwstToast('Initial setup incomplete. Confirmed stages are retained; resume initialization from Settings or continue warmup.','warning');
             dlog('[NWST Scanner] Initial grounding failed — remaining in warmup for retry.');
-            return;
         }
-
-        groundingComplete = true;
-        scanPhase = 'cadence';
-        messageCountAtLastScan = currentCount;
-        messageCountAtLastSidecar = currentCount;
-        _lastScanFailureCount = 0;
-        _lastScanFailureReason = '';
-        saveScannerState();
-        emitScannerHealth();
-        dlog(`[NWST Scanner] Initial grounding complete (${bootstrapMode}); cadence begins at msg ${currentCount}.`);
+        if (outcome.status === 'complete' && valid()) queueHiddenIntentionsCadenceCheck({
+            currentCount: boundary.end, isScannerBusy: () => isScanning || isInitializationRunning()
+        });
         return;
     }
 
@@ -1060,7 +1289,7 @@ async function checkAndScan() {
         const scanWindow = Math.min(messagesSinceLastScan, 60);
         const scanStart = messageCountAtLastScan;
         const success = await runScan(scanWindow, scanStart);
-        if (success === SCAN_ABORTED_CHAT_CHANGE || getChatId() !== invocationChatId) {
+        if (success === SCAN_ABORTED_CHAT_CHANGE || !ownerValid() || getChatId() !== invocationChatId) {
             dlog('[NWST Scanner] Cadence scan cancelled because the active chat changed.');
             return;
         }
@@ -1070,7 +1299,7 @@ async function checkAndScan() {
             if (messageCountAtLastScan < currentCount) {
                 dlog(`[NWST Scanner] Backlog preserved — ${currentCount - messageCountAtLastScan} message(s) remain for the next scan pass.`);
             }
-            saveScannerState(); // Persist so reload doesn't reset the countdown
+            await saveScannerState(); // Persist so reload doesn't reset the countdown
             emitScannerHealth();
         } else {
             _lastScanFailureCount = currentCount;
@@ -1094,21 +1323,27 @@ async function checkAndScan() {
  * @returns {Promise<{ok:boolean, processed:number, remaining:number, reason?:string}>}
  */
 export async function flushPendingNarrativeBeforeTimelineBoundary() {
+    if(scannerHandoffPending())return {ok:false,processed:0,remaining:0,reason:"chat-loading"};
     if (!isEnabled()) return { ok: false, processed: 0, remaining: 0, reason: 'disabled' };
     if (isPaused()) return { ok: false, processed: 0, remaining: Math.max(0, getCurrentMessageCount() - messageCountAtLastScan), reason: 'paused' };
-    if (isScanning) return { ok: false, processed: 0, remaining: Math.max(0, getCurrentMessageCount() - messageCountAtLastScan), reason: 'busy' };
+    if (isScanning || isInitializationRunning()) return { ok: false, processed: 0, remaining: Math.max(0, getCurrentMessageCount() - messageCountAtLastScan), reason: 'busy' };
 
     const invocationChatId = getChatId();
     if (!invocationChatId) return { ok: false, processed: 0, remaining: 0, reason: 'no-chat' };
 
     // If this chat was restored/reloaded, prefer its persisted cadence state.
-    if (_scannerStateChatId !== invocationChatId) {
+    if (_scannerStateChatId !== invocationChatId || !scannerOwnsActive()) {
         const stored = loadScannerState();
         if (stored && typeof stored === 'object') {
             messageCountAtLastScan = Math.max(0, Number(stored.messageCountAtLastScan) || 0);
             scanPhase = stored.scanPhase === 'warmup' ? 'warmup' : 'cadence';
+            groundingComplete=stored.groundingComplete===true||(stored.groundingComplete===undefined&&stored.scanPhase==='cadence');
+            messageCountAtLastSidecar=Math.max(0,Number(stored.messageCountAtLastSidecar)||0);
+            warmupMessageCount=Math.max(0,Number(stored.warmupMessageCount)||0);
         }
+        else {groundingComplete=false;scanPhase='warmup';messageCountAtLastScan=0;}
         _scannerStateChatId = invocationChatId;
+        scannerOwnerScope=captureChatScope();
     }
 
     const boundaryCount = getCurrentMessageCount();
@@ -1154,12 +1389,21 @@ export async function flushPendingNarrativeBeforeTimelineBoundary() {
     return { ok: true, processed, remaining: 0 };
 }
 
-export async function runScan(windowSize = 0, startIndex = null) {
+export async function runScan(windowSize = 0, startIndex = null, initializationToken = null, validateBoundary = () => true, additiveRecovery = false) {
+    if (scannerHandoffPending() || (isInitializationRunning() && !ownsInitialization(initializationToken))) return false;
+    const recoveryScope=captureChatScope();
+    if(initializationUncertain(recoveryScope?.metadataRef)||(!initializationToken&&recoveryScope?.chatId&&pendingInitialization(getChatData(recoveryScope.chatId,INITIALIZATION_KEY)))){
+        nwstToast('Initialization recovery is pending; resume it before running an ordinary scan.','warning');
+        return false;
+    }
     isScanning = true;
     emitScannerHealth();
     dlog('[NWST Scanner] Running scan...');
     const chatScope = captureChatScope();
     const chatId = chatScope?.chatId || null;
+    const epoch=getStoryOperationEpoch(chatId);
+    const runOwner=scannerOwnsActive()?scannerOwnerScope:null;
+    const historyValid=()=>!scannerHandoffPending()&&(!runOwner||scannerOwnerScope===runOwner)&&isExpectedChat(chatScope)&&getStoryOperationEpoch(chatId)===epoch&&(!initializationToken||ownsInitialization(initializationToken));
 
     try {
         if (!chatId) { markScanFailure('No active chat detected.'); return false; }
@@ -1174,25 +1418,86 @@ export async function runScan(windowSize = 0, startIndex = null) {
         // Keep each individual prompt bounded at 60 messages. When startIndex
         // is supplied by the cadence controller, read that exact oldest backlog
         // slice instead of the newest messages so no unscanned gap is skipped.
-        const effectiveWindow = Math.min(Math.max(windowSize || 0, getScanFrequency()), 60);
+        const effectiveWindow = Math.min(Math.max(windowSize || 0, initializationToken ? 0 : getScanFrequency()), 60);
         const recentMessages = Number.isInteger(startIndex)
             ? getMessagesFromRange(startIndex, effectiveWindow)
             : getRecentMessages(effectiveWindow);
+        const initializationRawCount = initializationToken ? (()=>{const raw=SillyTavern.getContext().chat||[];let seen=0;const end=(Number.isInteger(startIndex)?startIndex:0)+recentMessages.length;for(let i=0;i<raw.length;i++)if(isNarrativeChatMessage(raw[i])&&++seen===end)return i+1;return 0;})() : null;
         const worldState = getWorldState(chatId);
         const notebook = getNotebook(chatId);
         const communities = getAllCommunities(chatId);
         const activeEvents = getTrackedEvents(chatId);
         const settingContext = getSettingContext(chatId);
 
-        const userPrompt = buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, settingContext);
+        const rangeStart = Number.isInteger(startIndex) ? startIndex : Math.max(0, getCurrentMessageCount() - recentMessages.length);
+        const rangeEnd = rangeStart + recentMessages.length;
+        // The classification belongs to this captured window, not the model.
+        // A current window that becomes backlog before the native snapshot
+        // must retry as historical; a historical window cannot be promoted
+        // merely because newer messages disappeared while its call was held.
+        const historical = rangeEnd < getCurrentMessageCount();
+        const chronologyCurrent = () => {
+            const count = getCurrentMessageCount();
+            return rangeEnd <= count && (rangeEnd < count) === historical;
+        };
+        const narrativeBaseline = JSON.stringify(readerNarrativeSources(recentMessages));
+        const paused=isPaused(), enabled=isEnabled();
+        const calendarContext = scannerCalendarContext(chatId);
+        const intentionContext = communityIntentionContext(chatId, false);
+        const intentionBaseline = JSON.stringify(intentionContext);
+        const daySignature = day => JSON.stringify([buildWorldEvidenceSources([],day,settingContext),day?.dayCount]);
+        const dayBaseline = daySignature(worldState.currentDay);
+        const sourcesCurrent = () => scannerCalendarContext(chatId)===calendarContext
+            && JSON.stringify(communityIntentionContext(chatId,false))===intentionBaseline
+            && daySignature(getWorldState(chatId).currentDay)===dayBaseline
+            && getSettingContext(chatId)===settingContext;
+        const scanGuard=scannerRumorGuard(chatId,recentMessages,{
+            historical,
+            validateContext:()=> historyValid()&&(!initializationToken||validateBoundary())&&chronologyCurrent()&&isPaused()===paused&&isEnabled()===enabled&&sourcesCurrent()&&JSON.stringify(readerNarrativeSources(getMessagesFromRange(rangeStart,recentMessages.length)))===narrativeBaseline
+        });
+        const inputBaseline=JSON.stringify([worldState,notebook,communities,activeEvents,settingContext]);
+        const validateInput=()=>scanGuard.validate()&&JSON.stringify([getWorldState(chatId),getNotebook(chatId),getAllCommunities(chatId),getTrackedEvents(chatId),getSettingContext(chatId)])===inputBaseline;
+        const rumorContext=scanGuard.prompt(recentMessages.map(m=>m.mes).join('\n'));
+        const rumorEvidenceInstructions=rumorContext?'For this integrity check, M1 is the first recent message, M2 the second, etc. Notebook targetPath is notebookUpdates.FIELD.INDEX (zero-based). Cite a whole direct narration, not dialogue.\n':'';
+        const userPrompt = buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, settingContext, calendarContext)+rumorContext+rumorEvidenceInstructions;
         const worldEvidenceSources = buildWorldEvidenceSources(recentMessages, worldState.currentDay, settingContext);
-        const worldCommunityPrompt = buildWorldCommunityPrompt(worldState, communities, worldEvidenceSources);
+        const worldCommunityPrompt = buildWorldCommunityPrompt(worldState, communities, worldEvidenceSources, intentionContext.text)+scanGuard.prompt(recentMessages.map(m=>m.mes).join('\n'),{allowCompanion:false});
+        // CL3 is opt-in and never changes the number of calls. Load only in an
+        // enabled chat; failures in this optional subsystem cannot block cadence.
+        let characterCadence=null;
+        try{
+            if(!initializationToken&&getChatData(chatId,'characterLibraryControls')?.automatic===true){
+                const characterNarrativeBaseline=JSON.stringify(recentMessages);
+                const {captureCharacterCadence}=await import('./characterLibraryCadence.js');
+                characterCadence=await captureCharacterCadence(chatId,{
+                    day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
+                    rangeEnd:rangeStart+recentMessages.length,currentCount:getCurrentMessageCount(),
+                    warmupFloor:scanPhase==='warmup'?warmupMessageCount:0,
+                    validate:()=>historyValid()&&validateInput()&&rangeStart+recentMessages.length===getCurrentMessageCount()&&
+                        getWorldState(chatId).currentDay?.elapsedStoryDays===worldState.currentDay?.elapsedStoryDays&&
+                        JSON.stringify(getMessagesFromRange(rangeStart,recentMessages.length))===characterNarrativeBaseline,
+                    rumorGuard:scanGuard
+                });
+            }
+        }catch{dlog('[NWST Character Library] Optional cadence preparation held.');}
+
+
+        let threatCadence=null;
+        try{
+            if(!initializationToken&&!historical&&scanPhase!=='warmup'&&getChatData(chatId,'ambientRiskControls')?.enabled===true){
+                const {captureThreatCadence}=await import('./ambientRiskCadence.js');
+                threatCadence=await captureThreatCadence(chatId,{day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
+                    rangeEnd,currentCount:getCurrentMessageCount(),warmupFloor:0,
+                    validate:()=>historyValid()&&validateInput()&&rangeEnd===getCurrentMessageCount(),rumorGuard:scanGuard});
+            }
+        }catch{dlog('[NWST ART] Optional resolution preparation held.');}
 
         dlog('[NWST Scanner] Calling Planning LLM for detailed continuity...');
         const response = await awaitForChat(generateWithProfile(profile, [
             { role: 'system', content: SCANNER_SYSTEM_PROMPT },
             { role: 'user', content: userPrompt }
-        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY }), chatScope);
+        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend:validateInput }), chatScope);
+        if(!validateInput())throw new Error('Scanner input changed; retry the window.');
         if (!response) {
             dlog('[NWST Scanner] Empty detailed-continuity response.');
             markScanFailure('Planning LLM returned an empty detailed-continuity response.', Number.isInteger(startIndex) ? startIndex : null, Number.isInteger(startIndex) ? startIndex + effectiveWindow : null);
@@ -1201,9 +1506,10 @@ export async function runScan(windowSize = 0, startIndex = null) {
 
         dlog('[NWST Scanner] Calling Planning LLM for World/Community maintenance...');
         const worldCommunityResponse = await awaitForChat(generateWithProfile(profile, [
-            { role: 'system', content: WORLD_COMMUNITY_SYSTEM_PROMPT },
-            { role: 'user', content: worldCommunityPrompt }
-        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY }), chatScope);
+            { role: 'system', content: WORLD_COMMUNITY_SYSTEM_PROMPT+(characterCadence?'\nIf the optional Character Library contract is present, add its characterProposals array to the same JSON object. Preserve all original keys.':'' )+(threatCadence?'\nIf the optional ART contract is present, add threatResolutions to the same JSON object. Preserve all original keys.':'') },
+            { role: 'user', content: worldCommunityPrompt+(characterCadence?.prompt??'')+(threatCadence?.prompt??'') }
+        ], { maxTokens: LLM_TOKEN_BUDGETS.HEAVY+(characterCadence?2048:0)+(threatCadence?768:0), validateBeforeSend:validateInput }), chatScope);
+        if(!validateInput())throw new Error('Scanner input changed; retry the window.');
         if (!worldCommunityResponse) {
             dlog('[NWST Scanner] Empty World/Community response.');
             markScanFailure('Planning LLM returned an empty World/Community response.', Number.isInteger(startIndex) ? startIndex : null, Number.isInteger(startIndex) ? startIndex + effectiveWindow : null);
@@ -1222,9 +1528,34 @@ export async function runScan(windowSize = 0, startIndex = null) {
             return false;
         }
 
-        const detailedUpdates = await awaitForChat(applyScanResults(chatId, parsedScan, recentMessages, chatScope), chatScope);
-        const worldCommunityUpdates = await awaitForChat(applyWorldCommunityResults(chatId, parsedWorldCommunity, worldEvidenceSources, recentMessages, communities, chatScope), chatScope);
-        await awaitForChat(markHiddenIntentionsFromScan(chatId, recentMessages, parsedScan, parsedWorldCommunity), chatScope);
+        if(threatCadence){
+            const outcome=await threatCadence.apply(parsedWorldCommunity.threatResolutions);
+            dlog('[NWST ART] Cadence resolved '+outcome+' threat(s).');
+            assertExpectedChat(chatScope);
+        }
+        if(characterCadence){
+            // Commit against the exact pre-scan source baseline, before our
+            // own detail/world writes change it. This is an independent native
+            // transaction, not a global multi-domain commit.
+            const outcome=await characterCadence.apply(parsedWorldCommunity.characterProposals);
+            dlog('[NWST Character Library] Cadence accepted '+outcome.accepted+', held '+outcome.held+'.');
+            assertExpectedChat(chatScope);
+        }
+        if(additiveRecovery&&initializationToken){
+            for(const k of ['notebookRetirements','resolvedThreads','eventUpdates','persistentResolutions','revealedSecrets'])delete parsedScan[k];
+            for(const k of ['offscreenPressure','characterWhereabouts','currentToneAtmosphere'])if(parsedScan.notebookUpdates)delete parsedScan.notebookUpdates[k];
+            for(const k of Object.keys(parsedWorldCommunity.conditionUpdates||{}))
+                if(String(worldState.conditions?.[k]?.content||'').trim())delete parsedWorldCommunity.conditionUpdates[k];
+            if(Array.isArray(parsedWorldCommunity.communityUpdates))
+                parsedWorldCommunity.communityUpdates=parsedWorldCommunity.communityUpdates.filter(c=>!communities.some(old=>String(old.name).toLowerCase()===String(c.name).toLowerCase()));
+        }
+        const acceptedScan={detectedNPCEvents:[]}, acceptedWorld={conditionUpdates:{},communityUpdates:[]};
+        const detailedUpdates = await awaitForChat(applyScanResults(chatId, parsedScan, recentMessages, chatScope, scanGuard, acceptedScan, {notebook,activeEvents,historyValid,initializationToken,historical,additiveRecovery}), chatScope);
+        scanGuard.assert();
+        if(JSON.stringify([getWorldState(chatId),getAllCommunities(chatId)])!==JSON.stringify([worldState,communities]))throw new Error('World/Community input changed; retry the window.');
+        const worldCommunityUpdates = await awaitForChat(applyWorldCommunityResults(chatId, parsedWorldCommunity, worldEvidenceSources, recentMessages, communities, chatScope, scanGuard, acceptedWorld, historical, parsedScan.newSecrets,additiveRecovery&&!!initializationToken), chatScope);
+        scanGuard.assert();
+        await awaitForChat(markHiddenIntentionsFromScan(chatId, recentMessages, acceptedScan, acceptedWorld), chatScope);
         const hadUpdates = detailedUpdates || worldCommunityUpdates;
 
         if (hadUpdates) {
@@ -1235,14 +1566,14 @@ export async function runScan(windowSize = 0, startIndex = null) {
         }
 
         // Run narrative consistency check (secrets monitoring)
-        await awaitForChat(runConsistencyCheck({ expectedChatId: chatId }), chatScope);
+        if(!additiveRecovery) await awaitForChat(runConsistencyCheck({ expectedChatId: chatId, ...(initializationToken ? {messages:recentMessages,messageCount:initializationRawCount,validateContext:()=>historyValid()&&validateBoundary()} : {}) }), chatScope);
 
         // ── Auto-reconcile cadence (Tier 3) ────────────────────────────────
         // Runs the notebook tidy pass every N scans, if enabled (0 = off, manual
         // only). Counted in chatMetadata so it survives reloads.
         try {
             const reconcileCadence = getReconcileCadence();
-            if (reconcileCadence > 0 && isExpectedChat(chatScope)) {
+            if (!initializationToken && reconcileCadence > 0 && isExpectedChat(chatScope)) {
                 {
                     const count = (getChatData(chatId, 'scansSinceReconcile') || 0) + 1;
                     if (count >= reconcileCadence) {
@@ -1261,13 +1592,13 @@ export async function runScan(windowSize = 0, startIndex = null) {
         }
 
         if (!isExpectedChat(chatScope)) return SCAN_ABORTED_CHAT_CHANGE;
+        scanGuard.assert();
         dlog('[NWST Scanner] Scan complete.');
-        const rangeStart = Number.isInteger(startIndex) ? startIndex : Math.max(0, getCurrentMessageCount() - recentMessages.length);
         markScanSuccess(rangeStart, rangeStart + recentMessages.length);
         return true;
 
     } catch (err) {
-        if (chatId && (!isExpectedChat(chatScope) || err?.code === 'NWST_SCANNER_CHAT_CHANGED' || err?.code === 'NWST_CHAT_CHANGED')) {
+        if (chatId && (!isExpectedChat(chatScope) || scannerHandoffPending() || (runOwner&&scannerOwnerScope!==runOwner) || (initializationToken&&!historyValid()) || err?.code === 'NWST_SCANNER_CHAT_CHANGED' || err?.code === 'NWST_CHAT_CHANGED')) {
             dlog('[NWST Scanner] Scan aborted after chat change; stale error/state ignored.');
             return SCAN_ABORTED_CHAT_CHANGE;
         }
@@ -1279,8 +1610,8 @@ export async function runScan(windowSize = 0, startIndex = null) {
         // mutations, preserve the accumulated Undo record even though the
         // cadence window itself remains uncommitted and will be retried. A
         // normal successful apply already commits and leaves this as a no-op.
-        if (isExpectedChat(chatScope)) {
-            try { await commitMutationBatch(); } catch (e) {
+        if (historyValid()) {
+            try { await commitMutationBatch(historyValid); } catch (e) {
                 console.warn('[NWST Scanner] Could not finalize partial Notebook mutation history:', e);
             }
         } else {
@@ -1292,10 +1623,11 @@ export async function runScan(windowSize = 0, startIndex = null) {
         // main scanner was busy. Re-check after the transactional scan closes
         // so newly dirtied actors can reconcile without waiting for another
         // RP message solely to wake the Hidden Intentions sidecar.
-        queueHiddenIntentionsCadenceCheck({
+        if(!initializationToken&&historyValid())queueHiddenIntentionsCadenceCheck({
             currentCount: getCurrentMessageCount(),
             isScannerBusy: () => isScanning
         });
+        if(pendingHandoffDrain===scannerOwnerScope&&scannerOwnsActive()){pendingHandoffDrain=null;Promise.resolve().then(()=>checkAndScan());}
     }
 }
 
@@ -1326,7 +1658,46 @@ function getMessagesFromRange(startIndex, count) {
 }
 
 
-function buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, settingContext) {
+// No new reader: the guard receives only the existing scan window and
+// historical potential reservations for this setting.
+function scannerRumorGuard(chatId,messages,options={}) {
+    return captureRumorReader(chatId,{sources:readerNarrativeSources(messages),allowCompanion:true,...options});
+}
+const rumorFields = recordText;
+function allowRumorWrite(guard,text,kind='fact',before='',target='',companion=[]) {
+    const result=guard.inspect({text,kind,before,target,companion});
+    if(!result.ok)guard.held=(guard.held||0)+1;
+    return result.ok;
+}
+function reportRumorHolds(guard) {
+    if(guard.held)nwstToast('Rumor integrity: held '+guard.held+' related update(s) without independent evidence. Review the existing records before editing.','warning');
+}
+function scannerCalendarContext(chatId) {
+    const calConfig = getCalendarConfig(chatId);
+    let prompt = '';
+    if (calConfig.enabled) {
+        const monthList = calConfig.monthNames.map((name, i) =>
+            `${name} (${calConfig.monthDays[i]} days)`
+        ).join(', ');
+        const dayList = calConfig.weekDays.join(', ');
+        prompt += `=== CALENDAR SYSTEM ===\n`;
+        prompt += `  Months (${calConfig.months} total): ${monthList}\n`;
+        prompt += `  Days of the week (${calConfig.weekDays.length} total): ${dayList}\n`;
+        if (Array.isArray(calConfig.specialDays) && calConfig.specialDays.length > 0) {
+            prompt += `  Known recurring Special Days:\n`;
+            for (const sd of calConfig.specialDays) {
+                if (!sd?.name || !Number.isInteger(sd.month) || !Number.isInteger(sd.day)) continue;
+                const monthName = calConfig.monthNames[sd.month - 1] || `Month ${sd.month}`;
+                prompt += `    - ${sd.name}: ${monthName} ${sd.day}\n`;
+            }
+        }
+        prompt += `  Use these month/day names and Special Day dates when generating scheduledDate values. If an event is tied to a known birthday, holiday, anniversary, or other listed Special Day, attach that concrete date; the calendar will place it into the correct visible horizon or future queue.\n\n`;
+    }
+
+    return prompt;
+}
+
+function buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, settingContext, calendarContext = scannerCalendarContext(getChatId())) {
     let prompt = '';
 
     if (settingContext) {
@@ -1349,25 +1720,7 @@ function buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, 
     prompt += `Calendar day-of-year: ${typeof worldState.currentDay?.dayCount === 'number' ? `Day ${worldState.currentDay.dayCount}` : '(not set)'}\n\n`;
 
     // ── CALENDAR SYSTEM (date format reference) ─────────────────
-    const calConfig = getCalendarConfig(getChatId());
-    if (calConfig.enabled) {
-        const monthList = calConfig.monthNames.map((name, i) =>
-            `${name} (${calConfig.monthDays[i]} days)`
-        ).join(', ');
-        const dayList = calConfig.weekDays.join(', ');
-        prompt += `=== CALENDAR SYSTEM ===\n`;
-        prompt += `  Months (${calConfig.months} total): ${monthList}\n`;
-        prompt += `  Days of the week (${calConfig.weekDays.length} total): ${dayList}\n`;
-        if (Array.isArray(calConfig.specialDays) && calConfig.specialDays.length > 0) {
-            prompt += `  Known recurring Special Days:\n`;
-            for (const sd of calConfig.specialDays) {
-                if (!sd?.name || !Number.isInteger(sd.month) || !Number.isInteger(sd.day)) continue;
-                const monthName = calConfig.monthNames[sd.month - 1] || `Month ${sd.month}`;
-                prompt += `    - ${sd.name}: ${monthName} ${sd.day}\n`;
-            }
-        }
-        prompt += `  Use these month/day names and Special Day dates when generating scheduledDate values. If an event is tied to a known birthday, holiday, anniversary, or other listed Special Day, attach that concrete date; the calendar will place it into the correct visible horizon or future queue.\n\n`;
-    }
+    prompt += calendarContext;
 
     // Existing notebook
     prompt += `=== CURRENT NOTEBOOK ===\n`;
@@ -1405,7 +1758,31 @@ function buildScannerPrompt(recentMessages, worldState, notebook, activeEvents, 
     return prompt;
 }
 
-function buildWorldCommunityPrompt(worldState, communities, evidenceSources) {
+// This is an existing community reader, not a Rumor Mill source. Bind the
+// exact bounded projection that the model sees, not unrelated HI runtime state.
+function communityIntentionContext(chatId, historical) {
+    const enabled = Boolean(getHiddenIntentionsConfig().enabled);
+    const active = enabled
+        ? getHiddenIntentions(chatId).filter(item => !['parked', 'resolved', 'abandoned', 'stale', 'pending_review'].includes(item.status) && item.type !== 'emerging_interest').slice(0, historical ? 16 : 12)
+        : [];
+    let text = '';
+    if (active.length) {
+        text += `=== PRIVATE ACTOR PRESSURES — HIDDEN INTENTIONS (NOT ACCOMPLISHED FACTS) ===\n`;
+        text += historical
+            ? `These records may explain possible faction pressure, internal disagreement, or future movement. Do not present an intention as a completed action or durable community change unless the chat messages independently show that consequence.\n`
+            : `Use these only to understand possible collective pressure or emerging fractures. Never claim a private plan succeeded, became public, or changed a community unless the labeled world evidence or recent narrative independently supports that outcome.\n`;
+        for (const item of active) {
+            text += `- ${item.actor} [${item.type}/${item.domain}]: ${item.objective || item.nextAction || '(unspecified objective)'}`;
+            if (historical && item.strategy) text += ` | Strategy: ${item.strategy}`;
+            if (item.nextAction) text += historical ? ` | Next action: ${item.nextAction}` : ` | Next pressure: ${item.nextAction}`;
+            text += ` | status=${item.status} | confidence=${item.confidence}\n`;
+        }
+        text += '\n';
+    }
+    return { enabled, text };
+}
+
+function buildWorldCommunityPrompt(worldState, communities, evidenceSources, intentionContext = communityIntentionContext(getChatId(), false).text) {
     let prompt = '';
 
     prompt += `=== LABELED WORLD EVIDENCE SOURCES ===\n`;
@@ -1421,20 +1798,7 @@ function buildWorldCommunityPrompt(worldState, communities, evidenceSources) {
     }
     prompt += `These saved conditions may already be overly scene-focused. Preserve their valid WORLD-LEVEL facts, but do not imitate scene-level granularity.\n\n`;
 
-    const hiCfg = getHiddenIntentionsConfig();
-    const activeIntentions = hiCfg.enabled
-        ? getHiddenIntentions(getChatId()).filter(item => !['parked', 'resolved', 'abandoned', 'stale', 'pending_review'].includes(item.status) && item.type !== 'emerging_interest').slice(0, 12)
-        : [];
-    if (activeIntentions.length > 0) {
-        prompt += `=== PRIVATE ACTOR PRESSURES — HIDDEN INTENTIONS (NOT ACCOMPLISHED FACTS) ===\n`;
-        prompt += `Use these only to understand possible collective pressure or emerging fractures. Never claim a private plan succeeded, became public, or changed a community unless the labeled world evidence or recent narrative independently supports that outcome.\n`;
-        for (const item of activeIntentions) {
-            prompt += `- ${item.actor} [${item.type}/${item.domain}]: ${item.objective || item.nextAction || '(unspecified objective)'}`;
-            if (item.nextAction) prompt += ` | Next pressure: ${item.nextAction}`;
-            prompt += ` | status=${item.status} | confidence=${item.confidence}\n`;
-        }
-        prompt += `\n`;
-    }
+    prompt += intentionContext;
 
     prompt += `=== CURRENT COMMUNITIES — DURABLE GROUP STATE ===\n`;
     if (communities.length === 0) {
@@ -1549,32 +1913,39 @@ function uniqueShortFullMatch(current, existing, incoming) {
     return candidates.length === 1;
 }
 
-async function upsertAliasAwareCoreBullet(chatId, field, bullet, chatScope) {
+async function upsertAliasAwareCoreBullet(chatId, field, bullet, chatScope, rumorGuard) {
     const current = getCoreField(chatId, field) || [];
     const removed = current.filter(existing => sameNamedEntity(chatId, existing, bullet) || uniqueShortFullMatch(current, existing, bullet));
+    if(rumorGuard?.active&&removed.some(old=>!allowRumorWrite(rumorGuard,old,'destructive')))return {removed:[],added:[]};
     const kept = current.filter(existing => !removed.includes(existing));
     if (!kept.includes(bullet)) kept.push(bullet);
     if (removed.length === 0 && current.includes(bullet)) return { removed: [], added: [] };
-    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept), chatScope);
+    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept, rumorGuard.validate), chatScope);
     return { removed, added: current.includes(bullet) ? [] : [bullet] };
 }
 
-async function upsertAliasAwareMysteryBullet(chatId, field, bullet, chatScope) {
+async function upsertAliasAwareMysteryBullet(chatId, field, bullet, chatScope, rumorGuard) {
     const current = getMysteryField(chatId, field) || [];
     const removed = current.filter(existing => sameNamedEntity(chatId, existing, bullet) || uniqueShortFullMatch(current, existing, bullet));
+    if(rumorGuard?.active&&removed.some(old=>!allowRumorWrite(rumorGuard,old,'destructive')))return {removed:[],added:[]};
+    // An identical lone row needs neither replacement nor a reorder/save.
+    if (current.includes(bullet) && removed.every(old => old === bullet) && current.filter(old => old === bullet).length === 1) return {removed:[],added:[]};
     const kept = current.filter(existing => !removed.includes(existing));
     if (!kept.includes(bullet)) kept.push(bullet);
-    return await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept), chatScope);
+    return await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept, rumorGuard.validate), chatScope);
 }
 
 /** Apply the detailed continuity result after both cadence calls parsed. */
-async function applyScanResults(chatId, result, recentMessages = [], chatScope = captureChatScope()) {
+async function applyScanResults(chatId, result, recentMessages = [], chatScope = captureChatScope(), rumorGuard = scannerRumorGuard(chatId,recentMessages), accepted = {detectedNPCEvents:[]}, input = {notebook:getNotebook(chatId),activeEvents:getTrackedEvents(chatId)}) {
     assertExpectedChat(chatScope);
     if (!result || result.noChanges === true) {
         dlog('[NWST Scanner] Detailed continuity call indicated no changes needed.');
         return false;
     }
 
+    rumorGuard.assert();
+    const companion=result.rumorEvidence;
+    const publicAllow=text=>makePublicContinuityAdmission(getNotebook(chatId),recentMessages,result.newSecrets)(text);
     let hadUpdates = false;
     beginMutationBatch('Scan update');  // collect destructive ops for undo/redo
 
@@ -1584,9 +1955,9 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
         ? new Set(result.notebookRetirements.map(id => String(id || '').trim().toUpperCase()).filter(Boolean))
         : new Set();
     if (retirementIds.size > 0) {
-        const before = getNotebook(chatId);
+        const before = input.notebook;
         const ledger = getNotebookLedger(before);
-        const selected = ledger.filter(entry => retirementIds.has(entry.id.toUpperCase()));
+        const selected = ledger.filter(entry => retirementIds.has(entry.id.toUpperCase())&&allowRumorWrite(rumorGuard,entry.text,'destructive'));
         const grouped = new Map();
         for (const entry of selected) {
             const key = `${entry.section}:${entry.field}`;
@@ -1599,7 +1970,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 const current = getCoreField(chatId, field) || [];
                 const kept = current.filter(text => !removedTexts.includes(text));
                 if (kept.length !== current.length) {
-                    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept), chatScope);
+                    await awaitForChat(replaceCoreFieldQuiet(chatId, field, kept, rumorGuard.validate), chatScope);
                     recordMutation('core', field, removedTexts, []);
                     hadUpdates = true;
                 }
@@ -1607,7 +1978,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 const current = getMysteryField(chatId, field) || [];
                 const kept = current.filter(text => !removedTexts.includes(text));
                 if (kept.length !== current.length) {
-                    const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept), chatScope);
+                    const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, kept, rumorGuard.validate), chatScope);
                     if (diff && diff.removed.length) recordMutation('mystery', field, diff.removed, diff.added);
                     hadUpdates = true;
                 }
@@ -1623,18 +1994,20 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     for (const field of coreFields) {
         const bullets = nbUpdates[field];
         if (Array.isArray(bullets) && bullets.length > 0) {
-            for (const bullet of bullets) {
+            for (const [index,bullet] of bullets.entries()) {
                 if (bullet && typeof bullet === 'string' && bullet.trim()) {
+                    const kind=['offscreenPressure','currentToneAtmosphere'].includes(field)?'social':'fact';
+                    if(!publicAllow(bullet)||!allowRumorWrite(rumorGuard,bullet,kind,'','notebookUpdates.'+field+'.'+index,companion))continue;
                     if (field === 'offscreenPressure') {
                         // Source-keyed and alias-aware: "Alden" and "Alden Vale"
                         // cannot accumulate two concurrent pressure entries.
-                        const diff = await upsertAliasAwareCoreBullet(chatId, field, bullet.trim(), chatScope);
+                        const diff = await upsertAliasAwareCoreBullet(chatId, field, bullet.trim(), chatScope,rumorGuard);
                         if (diff && (diff.removed.length || diff.added.length)) recordMutation('core', field, diff.removed, diff.added);
                     } else {
                         const trimmed = bullet.trim();
                         const current = getCoreField(chatId, field) || [];
                         if (current.includes(trimmed)) continue; // retry-safe after a partial cadence failure
-                        await awaitForChat(addCoreBullet(chatId, field, trimmed), chatScope);
+                        await awaitForChat(addCoreBullet(chatId, field, trimmed, rumorGuard.validate), chatScope);
                     }
                     hadUpdates = true;
                 }
@@ -1645,23 +2018,28 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     for (const field of mysteryFields) {
         const bullets = nbUpdates[field];
         if (Array.isArray(bullets) && bullets.length > 0) {
-            for (const bullet of bullets) {
+            for (const [index,bullet] of bullets.entries()) {
                 if (bullet && typeof bullet === 'string' && bullet.trim()) {
+                    const kind=['offscreenPressure','currentToneAtmosphere'].includes(field)?'social':'fact';
+                    if(!publicAllow(bullet)||!allowRumorWrite(rumorGuard,bullet,kind,'','notebookUpdates.'+field+'.'+index,companion))continue;
                     if (field === 'characterWhereabouts') {
                         // A character has ONE latest-known location. Resolve aliases and
-                        // short/full-name variants before replacing the old entry.
-                        const diff = await upsertAliasAwareMysteryBullet(chatId, field, bullet.trim(), chatScope);
-                        if (diff && (diff.removed.length || diff.added.length)) recordMutation('mystery', field, diff.removed, diff.added);
+                        // short/full-name variants before replacing the old entry. Guard
+                        // only the actual removal set inside the alias-aware upsert.
+                        const diff = await upsertAliasAwareMysteryBullet(chatId, field, bullet.trim(), chatScope,rumorGuard);
+                        if (!diff || (!diff.removed.length && !diff.added.length)) continue;
+                        recordMutation('mystery', field, diff.removed, diff.added);
                     } else if (field === 'currentToneAtmosphere') {
+                        if(rumorGuard.active&&(getMysteryField(chatId,field)||[]).some(old=>!allowRumorWrite(rumorGuard,old,'destructive')))continue;
                         // There is ONE current tone — replace, don't accumulate a
                         // history of every tone the story has ever had.
-                        const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, [bullet.trim()]), chatScope);
+                        const diff = await awaitForChat(replaceMysteryFieldDiff(chatId, field, [bullet.trim()], rumorGuard.validate), chatScope);
                         if (diff && (diff.removed.length || diff.added.length)) recordMutation('mystery', field, diff.removed, diff.added);
                     } else {
                         const trimmed = bullet.trim();
                         const current = getMysteryField(chatId, field) || [];
                         if (current.includes(trimmed)) continue; // retry-safe after a partial cadence failure
-                        await awaitForChat(addMysteryBullet(chatId, field, trimmed), chatScope);
+                        await awaitForChat(addMysteryBullet(chatId, field, trimmed, rumorGuard.validate), chatScope);
                     }
                     hadUpdates = true;
                 }
@@ -1677,10 +2055,10 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             if (current.length === 0) continue;
             // Match resolved bullets (case-insensitive, trimmed) against current
             const resolvedLower = resolvedThreads.map(t => (t || '').toLowerCase().trim());
-            const removed = current.filter(b => resolvedLower.includes((b || '').toLowerCase().trim()));
+            const removed = current.filter(b => resolvedLower.includes((b || '').toLowerCase().trim())&&allowRumorWrite(rumorGuard,b,'destructive'));
             if (removed.length > 0) {
                 const kept = current.filter(b => !removed.includes(b));
-                await awaitForChat(replaceCoreFieldQuiet(chatId, threadField, kept), chatScope);
+                await awaitForChat(replaceCoreFieldQuiet(chatId, threadField, kept, rumorGuard.validate), chatScope);
                 recordMutation('core', threadField, removed, []);
                 hadUpdates = true;
                 dlog(`[NWST Scanner] Removed ${removed.length} resolved thread(s) from ${threadField}`);
@@ -1698,10 +2076,24 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
         try {
             const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js'), chatScope);
             // Identical call to the prompt builder's — same list, same order.
-            const activeList = getTrackedEvents(chatId);
+            const activeList = input.activeEvents;
+            if(JSON.stringify(getTrackedEvents(chatId))!==JSON.stringify(activeList))throw new Error('Event input changed; retry the window.');
             const byRef = new Map();
             activeList.forEach((ev, i) => byRef.set(`e${i + 1}`, ev));
-            const refToEvent = (ref) => byRef.get(String(ref).trim().toLowerCase()) || null;
+            const refToEvent = (ref) => {
+                const original=byRef.get(String(ref).trim().toLowerCase());
+                if(!original)return null;
+                const current=getAllEvents(chatId).find(ev=>ev.id===original.id);
+                // Status/tier can be changed by preceding accepted operations,
+                // but a new title, condition or participant set needs fresh evidence.
+                const structural=ev=>JSON.stringify([ev?.title,ev?.description,ev?.resolutionCondition,ev?.participants,ev?.validityFlag,ev?.promotionFlag,ev?.timingFlag]);
+                if(!current||structural(current)!==structural(original))throw new Error('Tracked event changed; retry the window.');
+                return current;
+            };
+            const eventValidity=ev=>{
+                const baseline=JSON.stringify(ev);
+                return ()=>rumorGuard.validate()&&JSON.stringify(getAllEvents(chatId).find(item=>item.id===ev.id))===baseline;
+            };
 
             // Persistent resolution is evidence-gated and player-approved. The
             // ordinary automatic resolved/missed arrays are never allowed to
@@ -1710,6 +2102,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 const ev = refToEvent(proposal?.eventRef);
                 const evidence = String(proposal?.evidence || '').trim();
                 if (!ev || ev.tier !== 'persistent' || ev.persistentResolutionFlag) continue;
+                if(!allowRumorWrite(rumorGuard,rumorFields(ev)+' '+evidence,'status'))continue;
                 if (!ev.resolutionCondition || !hasExplicitNarrativeEvidence(evidence, recentMessages)) {
                     dlog(`[NWST Scanner] Rejected weak/unverifiable Persistent resolution for "${ev?.title || '(unknown)'}".`);
                     continue;
@@ -1720,7 +2113,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                         condition: String(ev.resolutionCondition).slice(0, 600),
                         ts: Date.now()
                     }
-                }), chatScope);
+                }, eventValidity(ev)), chatScope);
                 dlog(`[NWST Scanner] Persistent resolution evidence queued for review: "${ev.title}"`);
                 hadUpdates = true;
             }
@@ -1732,22 +2125,25 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             for (const ref of (Array.isArray(evUpdates.inProgress) ? evUpdates.inProgress : [])) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
+                if(!allowRumorWrite(rumorGuard,rumorFields(ev),'status'))continue;
                 if (ev.status === 'resolved' || ev.status === 'missed') continue;
-                await awaitForChat(setEvtStatus(chatId, ev.id, 'inprogress'), chatScope);
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'inprogress', eventValidity(ev)), chatScope);
                 dlog(`[NWST Scanner] Event advanced to in-progress by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
             for (const ref of (Array.isArray(evUpdates.resolved) ? evUpdates.resolved : [])) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
-                await awaitForChat(setEvtStatus(chatId, ev.id, 'resolved'), chatScope);
+                if(!allowRumorWrite(rumorGuard,rumorFields(ev),'status'))continue;
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'resolved', eventValidity(ev)), chatScope);
                 dlog(`[NWST Scanner] Event resolved by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
             for (const ref of (Array.isArray(evUpdates.missed) ? evUpdates.missed : [])) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.tier === 'persistent' || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
-                await awaitForChat(setEvtStatus(chatId, ev.id, 'missed'), chatScope);
+                if(!allowRumorWrite(rumorGuard,rumorFields(ev),'status'))continue;
+                await awaitForChat(setEvtStatus(chatId, ev.id, 'missed', eventValidity(ev)), chatScope);
                 dlog(`[NWST Scanner] Event marked missed by scan: "${ev.title}"`);
                 hadUpdates = true;
             }
@@ -1755,16 +2151,16 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             for (const [ref, tier] of Object.entries(tierChanges)) {
                 const ev = refToEvent(ref);
                 if (!ev || ev.validityFlag || ev.promotionFlag || ev.timingFlag) continue;
+                if(!allowRumorWrite(rumorGuard,rumorFields(ev),'status'))continue;
                 if (ev.tier === 'undetermined' || ev.tier === 'persistent') continue;
                 if (ev.scheduledDate || typeof ev.scheduledElapsedStart === 'number') continue;
                 if (!VALID_TIERS.includes(tier) || ev.tier === tier) continue;
-                await awaitForChat(updateEvt(chatId, ev.id, { tier }), chatScope);
+                await awaitForChat(updateEvt(chatId, ev.id, { tier }, eventValidity(ev)), chatScope);
                 dlog(`[NWST Scanner] Event tier corrected by scan: "${ev.title}" → ${tier}`);
                 hadUpdates = true;
             }
         } catch (e) {
-            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
-            console.warn('[NWST Scanner] Failed to apply event updates:', e);
+            throw e;
         }
     }
 
@@ -1785,12 +2181,13 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             origin: 'detected',
             status: 'pending'
         }))
-        .filter(event => event.title && event.description && event.resolutionCondition)
+        .filter(event => event.title && event.description && event.resolutionCondition && admitsPublicEvent(event,publicAllow) && allowRumorWrite(rumorGuard,rumorFields(event),'status'))
         .slice(0, 2);
     if (persistentProposals.length > 0) {
         try {
             const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js'), chatScope);
             const existing = getChatData(chatId, 'pendingEvents') || [];
+            const originalCount=existing.length;
             const activePersistent = getActivePersistentEvents(chatId).length;
             const pendingPersistent = existing.filter(event => event?.tier === 'persistent').length;
             let slots = Math.max(0, MAX_ACTIVE_PERSISTENT_EVENTS - activePersistent - pendingPersistent);
@@ -1826,10 +2223,9 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 slots--;
                 hadUpdates = true;
             }
-            await awaitForChat(setChatData(chatId, 'pendingEvents', existing.slice(-100)), chatScope);
+            if(existing.length>originalCount)await awaitForChat(setChatData(chatId, 'pendingEvents', existing.slice(-100), rumorGuard.validate), chatScope);
         } catch (e) {
-            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
-            console.warn('[NWST Scanner] Failed to stage Persistent event proposals:', e);
+            throw e;
         }
     }
 
@@ -1837,6 +2233,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     // These are proposed, NOT auto-committed — stored as pendingEvents for UI review
     let detectedEvents = (Array.isArray(result.detectedNPCEvents) ? result.detectedNPCEvents : [])
         .filter(event => {
+            if(!allowRumorWrite(rumorGuard,rumorFields(event),'status'))return false;
             // Detection is intentionally fail-closed. A proposal without source
             // evidence is cheaper to miss than a completed scene recap is to
             // misfile as a future Event. The scanner prompt requires a short
@@ -1846,7 +2243,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 dlog(`[NWST Scanner] Rejected detected event without future evidence: "${event?.title || '(untitled)'}"`);
                 return false;
             }
-            if (!isForwardDetectedEvent(event)) {
+            if (!admitsPublicEvent(event,publicAllow) || !isForwardDetectedEvent(event,recentMessages)) {
                 dlog(`[NWST Scanner] Rejected detected event whose evidence does not establish a future action: "${event?.title || '(untitled)'}"`);
                 return false;
             }
@@ -1857,8 +2254,9 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             ...event,
             isNPC: true,
             npcOrigin: 'detected'
-        })), { communities: getAllCommunities(chatId) || [], notebook: getNotebook(chatId) }), chatScope);
-        detectedEvents = participantResult.events;
+        })), { communities: getAllCommunities(chatId) || [], notebook: getNotebook(chatId), messages:input.initializationToken ? recentMessages : null, rumorReader:{...rumorGuard,prompt:context=>rumorGuard.prompt(context,{allowCompanion:false})} }), chatScope);
+        rumorGuard.assert();
+        detectedEvents = participantResult.events.filter(ev=>admitsPublicEvent(ev,publicAllow)&&isForwardDetectedEvent(ev,recentMessages)&&allowRumorWrite(rumorGuard,rumorFields(ev),'status'));
         if (participantResult.invalidNPC.length) {
             console.warn('[NWST Scanner] Preserving detected NPC event(s) that still need participant review:', participantResult.invalidNPC);
         }
@@ -1869,10 +2267,14 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             const existing = getChatData(chatId, 'pendingEvents') || [];
             const existingTitles = new Set(existing.map(e => e.title?.toLowerCase().trim()));
             let unresolvedStored = 0;
+            const timingDay=getWorldState(chatId).currentDay, timingCalendar=getCalendarConfig(chatId);
+            const timingSignature=()=>detectedTimingContextSignature(getWorldState(chatId).currentDay,getCalendarConfig(chatId));
+            const timingBaseline=timingSignature();
             for (const ev of detectedEvents) {
                 if (ev.title && ev.description && !existingTitles.has(ev.title.toLowerCase().trim())) {
+                    const prepared=resolveDetectedEventTiming(ev,recentMessages,timingDay,timingCalendar,undefined,{historical:input.historical===true});
                     existing.push({
-                        ...ev,
+                        ...prepared,
                         id: `pending_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                         isNPC: true,
                         npcOrigin: 'detected',
@@ -1881,21 +2283,23 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                         proposedAt: Date.now()
                     });
                     existingTitles.add(ev.title.toLowerCase().trim());
+                    accepted.detectedNPCEvents.push(prepared);
                     if (ev.isNPC && (!Array.isArray(ev.participants) || ev.participants.length === 0)) unresolvedStored++;
                 }
             }
             // An unattended cadence scanner must not grow chat metadata without
             // limit if proposals are left unreviewed for a long roleplay.
             const bounded = existing.slice(-100);
-            await awaitForChat(setChatData(chatId, 'pendingEvents', bounded), chatScope);
-            hadUpdates = true;
+            if(accepted.detectedNPCEvents.length){
+                await awaitForChat(setChatData(chatId, 'pendingEvents', bounded, ()=>rumorGuard.validate()&&timingSignature()===timingBaseline), chatScope);
+                hadUpdates = true;
+            }
             dlog(`[NWST Scanner] ${detectedEvents.length} NPC event(s) proposed for review.`);
             if (unresolvedStored > 0) {
                 nwstToast(`${unresolvedStored} NPC event(s) failed to generate with a named participant. They were preserved for review in Events.`, 'warning');
             }
         } catch (e) {
-            if (e?.code === 'NWST_SCANNER_CHAT_CHANGED' || e?.code === 'NWST_CHAT_CHANGED') throw e;
-            console.error('[NWST Scanner] Failed to store pending events:', e);
+            throw e;
         }
     }
 
@@ -1907,6 +2311,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
 
         for (const secretData of newSecrets) {
             if (!secretData.title || !secretData.secret) continue;
+            if(!allowRumorWrite(rumorGuard,rumorFields(secretData),'knowledge'))continue;
 
             // Deduplicate by title
             const titleLower = secretData.title.toLowerCase().trim();
@@ -1933,7 +2338,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 triggerAnchors: Array.isArray(secretData.triggerAnchors) && secretData.triggerAnchors.length
                     ? { phrases: secretData.triggerAnchors.filter(a => typeof a === 'string' && a.trim()) }
                     : undefined
-            }), chatScope);
+            }, rumorGuard.validate), chatScope);
 
             existingTitles.add(titleLower);
             hadUpdates = true;
@@ -1952,7 +2357,8 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
             const titleLower = rev.title.toLowerCase().trim();
             const match = allSecrets.find(s => (s.title || '').toLowerCase().trim() === titleLower);
             if (match && getSecretStatus(match) === 'active') {
-                await awaitForChat(flagSecretForArchive(chatId, match.id, 'revealed', currentMsgIndex), chatScope);
+                if(!allowRumorWrite(rumorGuard,rumorFields(match)+' '+rumorFields(rev),'knowledge'))continue;
+                await awaitForChat(flagSecretForArchive(chatId, match.id, 'revealed', currentMsgIndex, rumorGuard.validate), chatScope);
                 flaggedCount++;
                 dlog(`[NWST Scanner] Secret flagged as revealed: "${match.title}"`);
             }
@@ -1963,7 +2369,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     // A secret that hasn't injected in a long time has demonstrated irrelevance.
     // High/Critical secrets are EXEMPT — the player marked them important.
     {
-        const decayThreshold = getSecretDecayThreshold();
+        const decayThreshold = input.additiveRecovery?0:getSecretDecayThreshold();
         if (decayThreshold > 0) {
             const currentMsgIndex = getCurrentMessageCount();
             for (const s of getInjectableSecrets(chatId)) {
@@ -1974,7 +2380,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
                 // Never-injected secrets use their creation point if available, else skip
                 if (lastInj < 0) continue;
                 if (currentMsgIndex - lastInj >= decayThreshold) {
-                    await awaitForChat(flagSecretForArchive(chatId, s.id, 'dormant', currentMsgIndex), chatScope);
+                    await awaitForChat(flagSecretForArchive(chatId, s.id, 'dormant', currentMsgIndex, rumorGuard.validate), chatScope);
                     flaggedCount++;
                     dlog(`[NWST Scanner] Secret flagged as dormant: "${s.title}"`);
                 }
@@ -1991,11 +2397,12 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
         );
     }
 
-    await awaitForChat(commitMutationBatch(), chatScope);  // finalize undo/redo entry for this scan
+    await awaitForChat(commitMutationBatch(input.historyValid||rumorGuard.validate), chatScope);  // finalize undo/redo entry for this scan
+    reportRumorHolds(rumorGuard);
     return hadUpdates;
 }
 
-async function applyWorldCommunityResults(chatId, result, evidenceSources, recentMessages, communities, chatScope = captureChatScope()) {
+async function applyWorldCommunityResults(chatId, result, evidenceSources, recentMessages, communities, chatScope = captureChatScope(), rumorGuard = scannerRumorGuard(chatId,recentMessages), accepted = {conditionUpdates:{},communityUpdates:[]}, historical=true, privateCandidates=[],additiveRecovery=false) {
     assertExpectedChat(chatScope);
     if (!result || result.noChanges === true) {
         dlog('[NWST Scanner] World/Community call indicated no changes needed.');
@@ -2003,6 +2410,7 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
     }
 
     let hadUpdates = false;
+    rumorGuard.assert();
     const allowedConditions = new Set(['political', 'social', 'spiritual', 'environmental']);
     const allowedScopes = new Set([
         'institution', 'faction', 'population', 'community', 'district', 'regional',
@@ -2022,6 +2430,7 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
             dlog(`[NWST Scanner] Rejected ${condName} condition update with invalid scope/content.`);
             continue;
         }
+        if(!makePublicContinuityAdmission(getNotebook(chatId),recentMessages,privateCandidates)(content)||!allowRumorWrite(rumorGuard,content,'fact',currentConditions[condName]?.content||''))continue;
         const validation = validateWorldConditionPayload(payload, evidenceSources, recentCastNames, condName);
         if (!validation.ok) {
             console.warn(`[NWST Scanner] Rejected ${condName} World Condition: ${validation.reason}`);
@@ -2034,7 +2443,10 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
                 continue;
             }
         }
-        await awaitForChat(updateConditionContent(chatId, condName, content), chatScope);
+        const before=JSON.stringify(currentConditions[condName]);
+        const valid=()=>rumorGuard.validate()&&JSON.stringify(getWorldState(chatId).conditions?.[condName])===before;
+        await awaitForChat(updateConditionContent(chatId, condName, content, valid), chatScope);
+        accepted.conditionUpdates[condName]=payload;
         hadUpdates = true;
         dlog(`[NWST Scanner] Updated world condition: ${condName} (${scope}, ${validation.mode})`);
     }
@@ -2044,24 +2456,16 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
         if (!update || update.update === false || !update.name || !update.summary) continue;
         const currentList = getAllCommunities(chatId);
         const existing = currentList.find(c => c.name.toLowerCase() === String(update.name).toLowerCase());
-        if (existing) {
-            await awaitForChat(updateCommunitySummary(chatId, existing.id, String(update.summary).trim()), chatScope);
-            if (typeof update.members === 'string' && update.members.trim()
-                && update.members.trim() !== (existing.members || '').trim()) {
-                await awaitForChat(updateCommunityMembers(chatId, existing.id, update.members.trim()), chatScope);
-                dlog(`[NWST Scanner] Updated members for community: ${update.name}`);
-            }
-        } else {
-            await awaitForChat(addCommunity(chatId, {
-                name: String(update.name).trim(),
-                members: typeof update.members === 'string' ? update.members.trim() : '',
-                summary: String(update.summary).trim()
-            }), chatScope);
-        }
+        if(!allowRumorWrite(rumorGuard,rumorFields(update),'fact',rumorFields(existing)))continue;
+        if(additiveRecovery&&existing)continue;
+        const updated=await awaitForChat(applyCommunityProposal(chatId,update,existing,rumorGuard,historical,recentMessages,additiveRecovery),chatScope);
+        if(!updated)continue;
+        accepted.communityUpdates.push(update);
         hadUpdates = true;
         dlog(`[NWST Scanner] Updated community durable state: ${update.name}`);
     }
 
+    reportRumorHolds(rumorGuard);
     return hadUpdates;
 }
 
@@ -2077,6 +2481,7 @@ async function applyWorldCommunityResults(chatId, result, evidenceSources, recen
  * @returns {Promise<boolean>} True if communities were updated
  */
 export async function synthesizeCommunities(chatId, messages) {
+    if(getChatData(chatId,'characterLibraryControls')?.communityAutomatic===false)return false;
     try {
         if (!isExpectedChat(chatId)) return false;
 
@@ -2100,21 +2505,9 @@ export async function synthesizeCommunities(chatId, messages) {
             userPrompt += `=== SETTING CONTEXT ===\n${settingContext}\n\n`;
         }
 
-        const hiCfg = getHiddenIntentionsConfig();
-        const activeIntentions = hiCfg.enabled
-            ? getHiddenIntentions(chatId).filter(item => !['parked', 'resolved', 'abandoned', 'stale', 'pending_review'].includes(item.status) && item.type !== 'emerging_interest').slice(0, 16)
-            : [];
-        if (activeIntentions.length > 0) {
-            userPrompt += `=== PRIVATE ACTOR PRESSURES — HIDDEN INTENTIONS (NOT ACCOMPLISHED FACTS) ===\n`;
-            userPrompt += `These records may explain possible faction pressure, internal disagreement, or future movement. Do not present an intention as a completed action or durable community change unless the chat messages independently show that consequence.\n`;
-            for (const item of activeIntentions) {
-                userPrompt += `- ${item.actor} [${item.type}/${item.domain}]: ${item.objective || item.nextAction || '(unspecified objective)'}`;
-                if (item.strategy) userPrompt += ` | Strategy: ${item.strategy}`;
-                if (item.nextAction) userPrompt += ` | Next action: ${item.nextAction}`;
-                userPrompt += ` | status=${item.status} | confidence=${item.confidence}\n`;
-            }
-            userPrompt += `\n`;
-        }
+        const intentionContext = communityIntentionContext(chatId, true);
+        const intentionBaseline = JSON.stringify(intentionContext);
+        userPrompt += intentionContext.text;
 
         if (existingCommunities.length > 0) {
             userPrompt += `=== EXISTING COMMUNITIES (update or add as needed) ===\n`;
@@ -2127,17 +2520,28 @@ export async function synthesizeCommunities(chatId, messages) {
 
         userPrompt += `Analyze the character interactions and produce rich, analytical community summaries. Identify social groupings, power dynamics, unspoken tensions, and what is really happening beneath the surface. Use bullet points (•) for observations, with each bullet being a specific, concrete observation. Do not pad — output only as many bullets as each community genuinely warrants. An optional 1-2 sentence overview paragraph may precede the bullets.`;
 
+        const sourceBaseline=JSON.stringify(readerNarrativeSources(messages));
+        const chatBaseline=JSON.stringify(readerNarrativeSources(getRecentMessages(getCurrentMessageCount())));
+        let expectedCommunities=existingCommunities;
+        const synthesisGuard=scannerRumorGuard(chatId,messages,{historical:true,allowCompanion:false,
+            validateContext:()=>JSON.stringify(readerNarrativeSources(messages))===sourceBaseline
+                &&JSON.stringify(readerNarrativeSources(getRecentMessages(getCurrentMessageCount())))===chatBaseline
+                &&JSON.stringify(communityIntentionContext(chatId,true))===intentionBaseline
+                &&getSettingContext(chatId)===settingContext
+                &&JSON.stringify(getAllCommunities(chatId))===JSON.stringify(expectedCommunities)});
+        const validateInput=synthesisGuard.validate;
+        userPrompt+=synthesisGuard.prompt('',{historical:true});
         const llmMessages = [
             { role: 'system', content: COMMUNITY_SYNTHESIS_PROMPT },
             { role: 'user', content: userPrompt }
         ];
 
-        const response = await generateWithProfile(profile, llmMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY });
+        const response = await generateWithProfile(profile, llmMessages, { maxTokens: LLM_TOKEN_BUDGETS.HEAVY, validateBeforeSend:validateInput });
         if (!isExpectedChat(chatId)) {
             dlog('[NWST Scanner] Active chat changed during community synthesis; discarding stale result.');
             return false;
         }
-        if (!response) return false;
+        if (!response||!validateInput()) return false;
 
         // Parse response
         let jsonStr = response.trim();
@@ -2149,25 +2553,20 @@ export async function synthesizeCommunities(chatId, messages) {
         const communities = JSON.parse(jsonStr);
         if (!Array.isArray(communities)) return false;
 
-        const existingList = getAllCommunities(chatId);
         for (const com of communities) {
-            if (!com.name || !com.summary) continue;
-            const existing = existingList.find(c => c.name.toLowerCase() === com.name.toLowerCase());
-            if (existing) {
-                await updateCommunitySummary(chatId, existing.id, com.summary.trim());
-                if (typeof com.members === 'string' && com.members.trim()
-                    && com.members.trim() !== (existing.members || '').trim()) {
-                    await updateCommunityMembers(chatId, existing.id, com.members.trim());
-                }
-            } else {
-                await addCommunity(chatId, {
-                    name: com.name,
-                    members: com.members || '',
-                    summary: com.summary.trim()
-                });
+            if (!com?.name || !com.summary) continue;
+            synthesisGuard.assert();
+            const existing = getAllCommunities(chatId).find(c => c.name.toLowerCase() === String(com.name).toLowerCase());
+            if(!allowRumorWrite(synthesisGuard,rumorFields(com),'fact',rumorFields(existing)))continue;
+            const updated=await applyCommunityProposal(chatId,com,existing,synthesisGuard,true);
+            if(updated){
+                const index=expectedCommunities.findIndex(item=>item.id===updated.id);
+                expectedCommunities=index===-1?[...expectedCommunities,updated]:expectedCommunities.map((item,i)=>i===index?updated:item);
+                synthesisGuard.assert();
             }
         }
 
+        reportRumorHolds(synthesisGuard);
         return true;
 
     } catch (err) {

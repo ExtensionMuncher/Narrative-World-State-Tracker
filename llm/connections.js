@@ -22,7 +22,7 @@
 // =============================================================================
 
 import { getConnectionProfile } from '../settings.js';
-import { nwstToast } from '../utils.js?v=1.3.88';
+import { nwstToast } from '../utils.js?v=1.3.92';
 import { dlog } from "../lib/debug.js";
 
 // ── Per-session warning tracker ───────────────────────────────────────────
@@ -362,23 +362,53 @@ export async function generateWithProfileDetailed(profile, messages, options = {
             overridePayload.chat_template_kwargs = { enable_thinking: false };
         }
 
-        const __nwstSend = () => ctx.ConnectionManagerRequestService.sendRequest(
+        const send = () => ctx.ConnectionManagerRequestService.sendRequest(
             profile.id,
             outMessages,
             options.maxTokens,
             { extractData: true, includePreset: true, stream: false },
             overridePayload
         );
+        // Opt-in guarded callers own their own single-flight state. Validate
+        // immediately before the provider executes the task.
+        const hasValidityGuard = typeof options.validateBeforeSend === 'function';
+        const __nwstSend = hasValidityGuard ? async () => {
+            const stale = () => {
+                const error = new Error('NWST request cancelled before provider send.');
+                error.code = 'NWST_REQUEST_STALE';
+                return error;
+            };
+            // A preliminary check may yield; it is not authorization to send.
+            // Recheck after that yield so queued scope/revision invalidation
+            // cannot slip between the final decision and dispatch.
+            if (await options.validateBeforeSend() !== true) throw stale();
+            const finalValidity = options.validateBeforeSend();
+            // The final guard must be synchronous. An async-only callback
+            // cannot establish this invariant; reject it rather than sending.
+            if (finalValidity && typeof finalValidity.then === 'function') {
+                Promise.resolve(finalValidity).catch(() => undefined);
+                throw stale();
+            }
+            if (finalValidity !== true) throw stale();
+            return send();
+        } : send;
+        const dispatch = () => Promise.resolve(__nwstSend());
         const fingerprint = requestFingerprint(profile.id, outMessages, options.maxTokens, softOn, hardOn);
-        let requestPromise = identicalRequestsInFlight.get(fingerprint);
-        if (!requestPromise) {
-            requestPromise = Promise.resolve(__nwstSend());
-            identicalRequestsInFlight.set(fingerprint, requestPromise);
-            requestPromise.finally(() => {
-                if (identicalRequestsInFlight.get(fingerprint) === requestPromise) identicalRequestsInFlight.delete(fingerprint);
-            }).catch(() => undefined);
+        let requestPromise;
+        if (hasValidityGuard) {
+            // Never attach a scoped request to a different caller's promise.
+            requestPromise = dispatch();
         } else {
-            dlog('[NWST Connections] Coalesced an identical in-flight request to prevent duplicate model charges.');
+            requestPromise = identicalRequestsInFlight.get(fingerprint);
+            if (!requestPromise) {
+                requestPromise = dispatch();
+                identicalRequestsInFlight.set(fingerprint, requestPromise);
+                requestPromise.finally(() => {
+                    if (identicalRequestsInFlight.get(fingerprint) === requestPromise) identicalRequestsInFlight.delete(fingerprint);
+                }).catch(() => undefined);
+            } else {
+                dlog('[NWST Connections] Coalesced an identical in-flight request to prevent duplicate model charges.');
+            }
         }
         const response = await requestPromise;
 

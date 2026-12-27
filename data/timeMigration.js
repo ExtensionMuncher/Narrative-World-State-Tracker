@@ -12,7 +12,7 @@ import { getAllEvents, saveAllEvents, classifyScheduledEventTier } from './event
 import { parseCurrentCalendarDate, dayOfYearFor, daysBetweenCalendarDates, wrapDayCount, extractYearFromText, dateFromDayCount, monthLengthsFor, resolveScheduledElapsedWindow, parseScheduledDayRange, addDaysToDate } from '../lib/calendarMath.js';
 import { getSetting } from '../index.js';
 import { dlog } from '../lib/debug.js';
-import { normalizeDateSub } from '../utils.js?v=1.3.88';
+import { normalizeDateSub } from '../utils.js?v=1.3.92';
 
 const ELAPSED_FIELDS = ['tierSetElapsedDay', 'resolveElapsedDay', 'timingDismissedElapsedDay'];
 
@@ -325,11 +325,19 @@ export async function migrateTemporalState(chatId) {
  * Rebase elapsedStoryDays after a late Starting Date entry while preserving all
  * existing event ages. Calendar date/dayCount are intentionally untouched.
  */
+export async function preflightElapsedStoryRebase(chatId,newElapsed){
+    const {readStoredAmbientRisk}=await import('./storage.js');
+    const risk=readStoredAmbientRisk(chatId);
+    if(risk&&newElapsed!==risk.state.cursor){const {rebaseRisk}=await import('./ambientRiskTimeline.js');rebaseRisk(risk,newElapsed);}
+}
 export async function rebaseElapsedStoryDays(chatId, newElapsed) {
     const current = getCurrentDay(chatId);
     if (!current || !Number.isInteger(newElapsed) || newElapsed < 0) return false;
     const oldElapsed = Number.isInteger(current.elapsedStoryDays) && current.elapsedStoryDays >= 0 ? current.elapsedStoryDays : 0;
     const delta = newElapsed - oldElapsed;
+    const {readStoredAmbientRisk}=await import('./storage.js');
+    const risk=readStoredAmbientRisk(chatId);
+    if(risk&&delta!==0)await preflightElapsedStoryRebase(chatId,newElapsed);
 
     if (delta !== 0) {
         const events = getAllEvents(chatId);
@@ -353,7 +361,24 @@ export async function rebaseElapsedStoryDays(chatId, newElapsed) {
         if (changed) await saveAllEvents(chatId, events);
     }
 
-    await updateCurrentDay(chatId, { elapsedStoryDays: newElapsed });
+    // Shift live rumor markers together with the elapsed coordinate. Day
+    // snapshots retain their original paired world/rumor coordinates.
+    const { getChatData, chatDataExists, setAllChatData } = await import('./storage.js');
+    const hasWeather = chatDataExists(chatId, 'weatherProfiles');
+    if (delta !== 0 && (chatDataExists(chatId, 'rumorMill')||risk||hasWeather)) {
+        const { rebaseRumorMill } = await import('./rumorSchema.js');
+        const oldWorld = getChatData(chatId, 'worldState');
+        const oldRumors = getChatData(chatId, 'rumorMill');
+        const oldWeather = hasWeather ? getChatData(chatId, 'weatherProfiles') : null;
+        const weatherUpdate = hasWeather ? {weatherProfiles: (await import('./severeWeather.js')).rebaseWeatherProfiles(oldWeather, delta)} : {};
+        if (oldWorld?.currentDay?.elapsedStoryDays !== current.elapsedStoryDays)
+            throw new Error('Story chronology changed during rebase.');
+        const nextWorld = { ...oldWorld, currentDay: { ...oldWorld.currentDay, elapsedStoryDays: newElapsed } };
+        await setAllChatData(chatId, { worldState: nextWorld, ...weatherUpdate, ...(chatDataExists(chatId,'rumorMill')?{rumorMill: rebaseRumorMill(oldRumors, delta)}:{}) },
+            { worldState: oldWorld, rumorMill: oldRumors, ...(hasWeather ? {weatherProfiles: oldWeather} : {}) },null,{riskRebase:true});
+    } else {
+        await updateCurrentDay(chatId, { elapsedStoryDays: newElapsed });
+    }
     dlog(`[NWST TimeMigration] Rebased elapsedStoryDays ${oldElapsed} -> ${newElapsed} (delta ${delta}).`);
     return true;
 }

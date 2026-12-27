@@ -1,3 +1,5 @@
+import { captureEventRumors, validateEventRumorBasis } from '../data/rumorEventConsumer.js';
+import { captureRumorReader, recordText } from './rumorReader.js';
 import { isNarrativeChatMessage } from './detectedEventValidation.js';
 /* eslint-disable */
 // =============================================================================
@@ -19,11 +21,13 @@ import { isNarrativeChatMessage } from './detectedEventValidation.js';
 // world conditions, and active events before being proposed.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.88';
-import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getForecast, getCalendarConfig } from '../data/worldState.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
+import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getExtraMoons, getForecast, getCalendarConfig } from '../data/worldState.js';
+import { getMoonConfig } from '../data/moons.js';
+import { projectMoonStrips } from '../lib/moonIdentity.js';
 import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js';
 import { getNotebook } from '../data/notebook.js';
-import { getHiddenIntentions } from '../data/hiddenIntentions.js';
+import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.3.92';
 import { buildAliasRegistry } from '../data/aliasRegistry.js';
 import { eventSemanticallyRepresentsIntention } from './hiddenIntentionsInjection.js';
 import { getHiddenIntentionsConfig } from '../settings.js';
@@ -187,26 +191,41 @@ async function regenerateTierEventsInternal(tier, options = {}) {
         const profile = resolveProfile('planningLLM');
         if (!profile) throw new Error('No Planning LLM profile configured.');
 
+        const reader = captureRumorReader(chatId);
         // Gather full context — the LLM needs all of this to generate well
         const context = await gatherEventContext(chatId, tier);
 
         // Build the generation prompt
+        reader.assert();
         const userPrompt = buildEventGenPrompt(context, tier, options);
+        const rumorContext=await captureEventRumors(chatId,context);
+        const validate=()=>reader.validate()&&rumorContext.validate();
+        if(!validate())return 0;
+        // Do not add persistent rumor identifiers through the integrity
+        // companion. Existing reader guidance still protects its own inputs.
+        const scopedReader={...reader,validate,assert(){if(!validate())throw new Error('Event rumor context changed.');}};
 
         const messages = [
             { role: 'system', content: EVENT_GEN_SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt }
+            { role: 'user', content: userPrompt + reader.prompt(userPrompt) + rumorContext.text }
         ];
 
-        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        if (getChatId() !== chatId) {
+        const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM, validateBeforeSend: validate });
+        if (!validate()) {
             dlog('[NWST EventGen] Active chat changed during event generation; discarding stale proposals.');
             return 0;
         }
         const parsedEvents = parseEventGenResponse(response);
         const allowedIntentionIds = new Set((context.hiddenIntentions || []).filter(item => item.eventRole === 'direct').map(item => item.id));
-        const normalizedEvents = parsedEvents.map(event => ({
-            ...event,
+        const linkedGrounding = event => (context.hiddenIntentions || []).filter(item => event.sourceIntentionIds?.includes(item.id));
+        const allowed = event => reader.allow(recordText([event, linkedGrounding(event)]));
+        const normalizedEvents = parsedEvents.flatMap(event => {
+            const basis=validateEventRumorBasis(event,rumorContext.selected);
+            if(!basis)return [];
+            const {sourceRumorRefs,sourceRumorIds,sourceRumorVariants,...rest}=event;
+            return [{
+            ...rest,
+            ...basis,
             tier: tier === 'persistent' ? 'persistent' : event.tier,
             scheduledDate: tier === 'persistent' ? null : (event.scheduledDate || null),
             resolutionCondition: tier === 'persistent' ? String(event.resolutionCondition || '').replace(/\s+/g, ' ').trim().slice(0, 600) : null,
@@ -214,16 +233,17 @@ async function regenerateTierEventsInternal(tier, options = {}) {
             sourceIntentionIds: Array.isArray(event.sourceIntentionIds)
                 ? Array.from(new Set(event.sourceIntentionIds.filter(id => allowedIntentionIds.has(id))))
                 : []
-        })).filter(event => tier !== 'persistent' || event.resolutionCondition);
+        }];}).filter(event => (tier !== 'persistent' || event.resolutionCondition) && allowed(event));
         const participantResult = await completeEventParticipants(chatId, normalizedEvents, {
             profile,
             communities: context.communities,
             notebook: context.notebook,
             // Generation already requires participant lists. Only spend a
             // repair call on proposals that actually came back empty.
-            reviewAll: false
+            reviewAll: false,
+            rumorReader: scopedReader
         });
-        if (getChatId() !== chatId) {
+        if (!validate()) {
             dlog('[NWST EventGen] Active chat changed during participant completion; discarding stale proposals.');
             return 0;
         }
@@ -248,7 +268,8 @@ async function regenerateTierEventsInternal(tier, options = {}) {
             }
             return { ...event, sourceIntentionIds: Array.from(linked).filter(id => allowedIntentionIds.has(id)) };
         });
-        const events = options.worldOnly ? provenanceRepairedEvents.filter(event => !event.isNPC) : provenanceRepairedEvents;
+        const events = provenanceRepairedEvents.filter(event => (!options.worldOnly || !event.isNPC) && allowed(event));
+        reader.report();
 
         // Category-aware caps (applied before plausibility check):
         //   Detected NPC events  — no cap (facts extracted from chat)
@@ -292,11 +313,15 @@ async function regenerateTierEventsInternal(tier, options = {}) {
         const expectedPending = JSON.parse(JSON.stringify(pending));
         const existingTitles = new Set(pending.map(e => e.title?.toLowerCase().trim()).filter(Boolean));
 
+        const usedRumorVariants=new Set(pending.flatMap(e=>(e.sourceRumorVariants||[]).map(v=>JSON.stringify([v.rumorId,v.claimHash]))));
         let proposed = 0;
         let unresolvedProposed = 0;
         for (const event of validEvents) {
             const titleKey = event.title?.toLowerCase().trim();
             if (!titleKey || existingTitles.has(titleKey)) continue;
+            const variants=(event.sourceRumorVariants||[]).map(v=>JSON.stringify([v.rumorId,v.claimHash]));
+            if(variants.some(v=>usedRumorVariants.has(v)))continue;
+            for(const v of variants)usedRumorVariants.add(v);
             pending.push({
                 title: event.title,
                 description: event.description,
@@ -309,6 +334,7 @@ async function regenerateTierEventsInternal(tier, options = {}) {
                 resolutionCondition: event.tier === 'persistent' ? (event.resolutionCondition || null) : null,
                 participants: Array.isArray(event.participants) ? event.participants : [],
                 sourceIntentionIds: Array.isArray(event.sourceIntentionIds) ? event.sourceIntentionIds : [],
+                ...(event.sourceRumorIds?.length?{sourceRumorIds:event.sourceRumorIds,sourceRumorVariants:event.sourceRumorVariants}:{}),
                 id: `pending_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
                 proposedAt: Date.now()
             });
@@ -321,7 +347,7 @@ async function regenerateTierEventsInternal(tier, options = {}) {
             if (pending.length > MAX_PENDING_EVENT_PROPOSALS) {
                 pending.splice(0, pending.length - MAX_PENDING_EVENT_PROPOSALS);
             }
-            await setAllChatData(chatId, { pendingEvents: pending }, { pendingEvents: expectedPending });
+            await setAllChatData(chatId, { pendingEvents: pending }, { pendingEvents: expectedPending }, validate);
             if (unresolvedProposed > 0) {
                 nwstToast(`${proposed} ${tier} event proposal(s) ready. ${unresolvedProposed} NPC event(s) failed to generate with a named participant and should be reviewed.`, 'warning');
             } else {
@@ -440,7 +466,7 @@ async function gatherEventContext(chatId, tier) {
                 .map(item => ({ ...item, eventRole: classifyHiddenIntentionForEvents(item) }))
                 .filter(item => item.eventRole !== 'exclude')
             : [],
-        moonPhases: getMoonPhases(chatId),
+        moonPhases: projectMoonStrips(getMoonConfig(chatId),getMoonPhases(chatId),getExtraMoons(chatId)).flatMap(strip=>strip.phases.map(phase=>({...phase,label:strip.id==='primary'?phase.label:`${strip.name} — ${phase.label}` }))),
         forecast: getForecast(chatId),
         recentMessages,
         tier

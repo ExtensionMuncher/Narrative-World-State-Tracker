@@ -1,3 +1,4 @@
+import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} from '../llm/initializationRecovery.js';
 /* eslint-disable */
 // =============================================================================
 // NWST Storage Layer — data/storage.js
@@ -42,8 +43,18 @@
 //   chatMetadata["nwst:weatherProfiles"]              (per-chat severe-weather regions/state)
 //   chatMetadata["nwst:snapshots"]                  (day/rewind history)
 //   chatMetadata["nwst:contextSnapshots"]           (manual profile/context undo history)
+import { ART_KEYS, decodeRiskBundle, encodeRiskBundle, validateRiskSnapshots, mergeRiskImport, rebaseRisk, rewindRisk, elapsed } from './ambientRiskTimeline.js';
+import { reservePotentialExposure } from './rumorExposure.js';
+import { reconcileSecretGrants } from './rumorProjection.js';
+import { defaultRumorMill, defaultRumorControls, normalizeRumorMill, normalizeRumorControls } from './rumorSchema.js';
+import { CHARACTER_KEYS, CHARACTER_STATE, CHARACTER_CONTROLS, IDENTITY_SOURCE_KEYS, decodeCharacterBundle,
+    encodeCharacterBundle, seedLegacyCharacterBundle, rewindCharacterBundle, validateCharacterSnapshots } from './characterLibraryPersistence.js';
+import { projectLegacyIdentitySources } from './characterLibraryPersistence.js';
+import { communityMetadata, upgradeCommunityMembership, maintainCommunityIdentities, projectRiskCommunities } from './communityMembership.js';
+import { defaultCharacterLibraryState, defaultCharacterLibraryControls, invalid, nameKey } from './characterLibrarySchema.js';
 import { dlog } from "../lib/debug.js";
-import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.3.88';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.3.92';
 //   chatMetadata["nwst:seasonConfig"]
 //   chatMetadata["nwst:calendarConfig"]
 //
@@ -250,6 +261,7 @@ const DEFAULT_HIDDEN_INTENTIONS_STATE = {
     backfillPlanVersion: 0,
     backfillPlanSignature: '',
     backfillSourceMessageCount: 0,
+    backfillSourceRevision: '',
     backfillNarrativeTokenBudget: 0,
     backfillNarrativeCharTarget: 0,
     backfillRequestCharLimit: 0,
@@ -297,6 +309,13 @@ const DEFAULT_NOTEBOOK_HISTORY = { entries: [], cursor: 0 };
 const DEFAULT_SCANS_SINCE_RECONCILE = 0;
 
 const DEFAULTS = {
+    [INITIALIZATION_KEY]: null,
+    ambientRiskState: null,
+    ambientRiskControls: null,
+    characterLibraryState: defaultCharacterLibraryState(),
+    characterLibraryControls: defaultCharacterLibraryControls(),
+    rumorMill: defaultRumorMill(),
+    rumorControls: defaultRumorControls(),
     worldState:     DEFAULT_WORLD_STATE,
     events:         DEFAULT_EVENTS,
     notebook:       DEFAULT_NOTEBOOK,
@@ -329,6 +348,90 @@ const DEFAULTS = {
 // mutation+save+rollback transactions so an earlier failed save cannot roll
 // back over a newer successful write from another NWST subsystem.
 const metaMutationQueues = new Map();
+// A lost native response is not a failed save. Do not offer the optimistic
+// candidate to shared readers or retry it against the same loaded metadata.
+// A cold reopen loads the authoritative native header and validates both keys.
+const uncertainCharacterLibrary = new WeakSet();
+const pendingCharacterWrites=new Map();
+const characterPhysicalKey=scope=>scope?JSON.stringify([scope.ownerType,scope.ownerId,scope.chatId]):null;
+const uncertainRisk=new WeakSet();
+const pendingRiskWrites=new Map();
+const riskMetaKeys=new Set(ART_KEYS.map(k=>'nwst:'+k));
+// Prompt-only fence; does not change the native transaction or reader contract.
+const riskPromptFences=new WeakMap(),pendingRiskPromptWrites=new Map();
+function invalidateRiskPrompt(){try{globalThis.window?.__nwstInvalidateAmbientRiskInjection?.();}catch{}}
+export function isAmbientRiskPromptCurrent(chatId){
+    try{
+        const scope=captureChatScope();
+        if(!scope?.metadataRef||scope.chatId!==String(chatId))return false;
+        const f=riskPromptFences.get(scope.metadataRef);
+        const physical=characterPhysicalKey(scope);
+        const owner=pendingRiskPromptWrites.get(physical);
+        if(owner&&owner!==scope.metadataRef){
+            riskPromptFences.set(scope.metadataRef,{pending:false,uncertain:true});return false;
+        }
+        if(f?.pending||f?.uncertain||owner||pendingRiskWrites.has(physical)||pendingCharacterWrites.has(physical))return false;
+        riskUncertain(scope.metadataRef);characterUncertain(scope.metadataRef);
+        return isChatScopeActive(scope);
+    }catch{return false;}
+}
+
+function riskUncertain(meta){
+    const owner=pendingRiskWrites.get(characterPhysicalKey(captureChatScope()));
+    if(owner&&owner!==meta)uncertainRisk.add(meta);
+    if(uncertainRisk.has(meta))throw new MetadataPersistenceUncertainError('ART save status is uncertain. Reopen the chat to reconcile before retrying.');
+}
+function rawRiskBundle(meta){riskUncertain(meta);return decodeRiskBundle(meta,'nwst:');}
+const characterMetaKeys = new Set(CHARACTER_KEYS.map(k=>'nwst:'+k));
+function characterUncertain(meta) {
+    const owner=pendingCharacterWrites.get(characterPhysicalKey(captureChatScope()));
+    // Reopening the same physical chat before its old native response arrives
+    // may load a stale header. That instance must reopen again after settlement.
+    if(owner&&owner!==meta)uncertainCharacterLibrary.add(meta);
+    if(uncertainCharacterLibrary.has(meta))throw new MetadataPersistenceUncertainError(
+        'Character Library save status is uncertain. Reopen the chat to reconcile before retrying.');
+}
+function rawCharacterBundle(meta) {
+    characterUncertain(meta);
+    return decodeCharacterBundle(meta,'nwst:');
+}
+
+// A live candidate may reflect an uncertain native response. Future read-only
+// consumers must require both this gate and the matching reservation.
+const uncertainRumorExposure = new WeakSet();
+// Authorization has a narrower lifetime than exposure reservations. A
+// semantic commit stages its own exposure ledger, so that ordinary pending
+// reservation must not invalidate the permission which authorized the job.
+// Permission-affecting writes, however, retire every previously captured
+// authorization immediately, even before an asynchronous native receipt.
+const rumorPermissionFences = new WeakMap();
+function rumorPermissionFence(meta) {
+    let fence=rumorPermissionFences.get(meta);
+    if(!fence){fence={epoch:0,pending:false,uncertain:false};rumorPermissionFences.set(meta,fence);}
+    return fence;
+}
+// Main-prompt registration must not retain a previous confirmed variant
+// while a relevant native candidate is pending or has an uncertain receipt.
+const rumorPromptFences = new WeakMap();
+export function isRumorPromptCurrent(chatId) {
+    const meta=getChatMeta(chatId,'rumor prompt validity');
+    const fence=meta&&rumorPromptFences.get(meta);
+    return Boolean(meta&&!fence?.pending&&!fence?.uncertain);
+}
+function refreshRumorPrompt(){
+    try{globalThis.window?.__nwstRefreshRumorInjection?.();}catch{}
+}
+export function isRumorExposureDurable(chatId) {
+    const meta=getChatMeta(chatId,'rumor exposure durability');
+    return Boolean(meta&&!uncertainRumorExposure.has(meta)&&!rumorPermissionFences.get(meta)?.pending&&!rumorPermissionFences.get(meta)?.uncertain);
+}
+export function captureRumorPermissionValidity(chatId) {
+    const scope=captureExpectedScope(chatId,'capture rumor permission validity');
+    const meta=getChatMeta(chatId,'capture rumor permission validity',scope);
+    const fence=rumorPermissionFence(meta), epoch=fence.epoch;
+    const initiallyDurable=isRumorExposureDurable(chatId);
+    return ()=>initiallyDurable&&isChatScopeActive(scope)&&fence.epoch===epoch&&!fence.pending&&!fence.uncertain;
+}
 
 function enqueueMetaMutation(scopeKey, task) {
     const key = String(scopeKey || '');
@@ -341,6 +444,13 @@ function enqueueMetaMutation(scopeKey, task) {
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────
+
+function normalizeDataValue(dataType, value) {
+    if (dataType === 'snapshots') {validateCharacterSnapshots(value);validateRiskSnapshots(value);}
+    if (dataType === 'rumorMill') return normalizeRumorMill(value);
+    if (dataType === 'rumorControls') return normalizeRumorControls(value);
+    return value;
+}
 
 function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -388,7 +498,7 @@ function fetchPath(input) {
  * synchronous portion of saveChat/saveGroupChat that copies the chat header,
  * then restores the confirmed live slots immediately.
  */
-async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
+async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations, validate = null) {
     const originalFetch = globalThis.fetch;
     if (typeof originalFetch !== 'function') {
         throw new MetadataPersistenceUncertainError('SillyTavern fetch is unavailable; NWST cannot observe the native save result.');
@@ -397,6 +507,7 @@ async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
     const endpoint = nativeSaveEndpoint(scope);
     let candidateResult = null;
     let candidateStarted = false;
+    let candidateRejected = null;
     let candidateActive = false;
     let displaced = false;
 
@@ -430,7 +541,23 @@ async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
             carrierError = error;
         }
 
-        if (!candidateStarted) {
+        if (!candidateStarted && !candidateRejected) {
+            // RM03-01: the carrier's await is an invalidation window. Check
+            // ownership and the original transaction guard with the confirmed
+            // metadata still live, immediately before taking the native-owned
+            // snapshot. No await may separate this check from snapshot capture.
+            try {
+                if (!isChatScopeActive(scope)) throw new ChatScopeChangedError();
+                if (validate) validate();
+            } catch (error) {
+                // No candidate was sent: this is a definite cancellation,
+                // not an uncertain native result. Let the ordinary carrier
+                // settle normally so the host releases its save slot.
+                candidateRejected = error instanceof Error ? error : new Error('NWST mutation is no longer valid.');
+            }
+        }
+
+        if (!candidateStarted && !candidateRejected) {
             candidateStarted = true;
             candidateActive = true;
             try {
@@ -448,6 +575,8 @@ async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
             // queue slot. Thus any waiter that runs next sees the correct live
             // state: candidate on success/ambiguity, baseline on known reject.
             if (candidateResult?.ok || candidateResult?.transportError) {
+                if(candidateResult?.transportError && expectations.some(e=>characterMetaKeys.has(e.key)))
+                    uncertainCharacterLibrary.add(meta);
                 applyExpectations(meta, expectations);
             }
         }
@@ -464,6 +593,7 @@ async function persistInsideOwnedQueueSlot(scope, adapter, meta, expectations) {
         else displaced = true;
     }
 
+    if (candidateRejected) throw candidateRejected;
     if (displaced) {
         throw new MetadataPersistenceUncertainError('Another component replaced fetch during NWST persistence; the native save result is uncertain.');
     }
@@ -603,7 +733,141 @@ function getChatMeta(expectedChatId = null, operation = 'read', expectedScope = 
  *
  * @returns {Promise<void>}
  */
-async function persistMeta(expectedScope, expectations = []) {
+async function persistMeta(expectedScope, expectations = [], validate = null) {
+    // This executes at the existing NWST metadata-queue head. Snapshot
+    // staging and permission reconciliation both contain awaits; invalidate
+    // old permission-bearing captures before either can yield.
+    const meta=expectedScope&&isChatScopeActive(expectedScope)
+        ? getChatMeta(expectedScope.chatId,'stage rumor authorization',expectedScope) : null;
+    // Whole-chat native save carries all metadata. Fence the affected loaded
+    // conversation after ambiguous ART writes, rather than overwrite a possible commit.
+    if(meta)riskUncertain(meta);
+    const riskPair=expectations.filter(e=>riskMetaKeys.has(e.key));
+    const riskWrite=!!meta&&(riskPair.length>0||ART_KEYS.some(k=>meta[metaKey(k)]!=null)&&expectations.some(e=>e.key===metaKey('snapshots')||e.key===metaKey('worldState')));
+    if(riskPair.length){
+        if(meta&&ART_KEYS.some(k=>meta[metaKey(k)]!=null)&&riskPair.every(e=>!e.present)&&getActiveStoryOperation(expectedScope.chatId))throw Error('Cannot reset ART during a story operation.');
+        if(riskPair.length!==2||riskPair[0].key===riskPair[1].key||riskPair[0].present!==riskPair[1].present)throw Error('ART requires an atomic pair.');
+        if(riskPair[0].present)decodeRiskBundle(Object.fromEntries(riskPair.map(e=>[e.key,e.value])),'nwst:');
+    }
+    if(riskWrite){
+        const existing=rawRiskBundle(meta);
+        const worldChange=expectations.find(e=>e.key===metaKey('worldState'));
+        const proposedWorld=worldChange?.present?worldChange.value:meta[metaKey('worldState')]??DEFAULTS.worldState;
+        if(riskPair.length&&riskPair[0].present){
+            const proposed=decodeRiskBundle(Object.fromEntries(riskPair.map(e=>[e.key,e.value])),'nwst:');
+            if(proposed&&proposed.state.cursor!==elapsed(proposedWorld))throw Error('ART pair cursor does not match world.');
+        }else if(!riskPair.length&&existing&&worldChange){
+            if(!worldChange.present)throw Error('Cannot delete world state with ART initialized.');
+            if(elapsed(proposedWorld)!==elapsed(meta[metaKey('worldState')]??DEFAULTS.worldState)){
+                const active=getActiveStoryOperation(expectedScope.chatId);
+                const snapshots=meta[metaKey('snapshots')]??{};
+                if(!active||Object.values(snapshots).filter(s=>s?.pendingDayAdvance||s?.pendingTimeSkip).length!==1)throw Error('ART elapsed-day change requires a story boundary.');
+            }
+        }
+        if(existing&&!riskPair.length&&expectations.some(e=>e.key===metaKey('snapshots'))){
+            const incoming=expectations.find(e=>e.key===metaKey('snapshots'));
+            if(existing.state.cursor!==elapsed(proposedWorld)&&(!incoming.present||!Object.values(incoming.value??{}).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip)))throw Error('ART pending marker cannot be cleared separately from timeline.');
+        }
+        const keys=[...ART_KEYS,'snapshots','worldState'];
+        const baseline=keys.map(k=>JSON.stringify(meta[metaKey(k)]));
+        const previous=validate;validate=()=>{previous?.();riskUncertain(meta);if(keys.some((k,i)=>JSON.stringify(meta[metaKey(k)])!==baseline[i]))throw Error('ART timeline inputs changed before native save.');};
+    }
+    const characterWrite=!!meta&&expectations.some(e=>characterMetaKeys.has(e.key));
+    const physical=characterPhysicalKey(expectedScope);
+    if(characterWrite){
+        characterUncertain(meta);
+        const pair=expectations.filter(e=>characterMetaKeys.has(e.key));
+        if(pair.length!==2||pair[0].key===pair[1].key||pair[0].present!==pair[1].present)
+            invalid('Character Library must be written or cleared as a complete pair.');
+        if(pair[0].present)decodeCharacterBundle(Object.fromEntries(pair.map(e=>[e.key,e.value])),'nwst:');
+        const baseline=CHARACTER_KEYS.map(k=>JSON.stringify(meta[metaKey(k)]));
+        const prev=validate;
+        validate=()=>{
+            prev?.();
+            characterUncertain(meta);
+            if(CHARACTER_KEYS.some((k,i)=>JSON.stringify(meta[metaKey(k)])!==baseline[i]))
+                throw new Error('Character Library changed before native snapshot.');
+        };
+    }
+    const controlsKey=metaKey('rumorControls');
+    const previous=meta?.[controlsKey]?.secretPermissions||{};
+    const incoming=expectations.find(e=>e.key===controlsKey);
+    const next=incoming?(incoming.present?incoming.value?.secretPermissions||{}:{}):previous;
+    const hasGrants=Object.keys(previous).length>0||Object.keys(next).length>0;
+    const permissionChange=!!meta&&hasGrants&&(
+        JSON.stringify(previous)!==JSON.stringify(next)||
+        expectations.some(e=>e.key===metaKey('notebook')||e.key===metaKey('settingContextProfiles'))||
+        (incoming&&JSON.stringify(meta?.[controlsKey]?.revokedSecretGrants||[])!==JSON.stringify(incoming.value?.revokedSecretGrants||[])));
+    const fence=permissionChange?rumorPermissionFence(meta):null;
+    const promptKeys=new Set(['rumorMill','rumorControls','notebook','settingContext','settingContextProfiles','communities','events','worldState'].map(metaKey));
+    const affectsPrompt=!!meta&&expectations.some(e=>promptKeys.has(e.key));
+    let promptFence=meta&&rumorPromptFences.get(meta);
+    if(affectsPrompt){
+        if(!promptFence){promptFence={pending:false,uncertain:false};rumorPromptFences.set(meta,promptFence);}
+        promptFence.pending=true;
+        refreshRumorPrompt();
+    }
+    if(fence){
+        fence.epoch++;fence.pending=true;
+        try{globalThis.window?.nwstRefreshRumorMill?.();}catch{}
+    }
+    // Any current eligibility/identity/chronology input invalidates a captured
+    // ART packet before native ownership or provider prompt assembly can yield.
+    const riskPromptKeys=new Set([...ART_KEYS,...CHARACTER_KEYS,...IDENTITY_SOURCE_KEYS,'snapshots','worldState'].map(metaKey));
+    const affectsRiskPrompt=!!meta&&expectations.some(e=>riskPromptKeys.has(e.key));
+    let riskPromptFence=meta&&riskPromptFences.get(meta);
+    if(affectsRiskPrompt){
+        if(!riskPromptFence){riskPromptFence={pending:false,uncertain:false};riskPromptFences.set(meta,riskPromptFence);}
+        riskPromptFence.pending=true;pendingRiskPromptWrites.set(physical,meta);invalidateRiskPrompt();
+    }
+    if(characterWrite)pendingCharacterWrites.set(physical,meta);
+    if(riskWrite)pendingRiskWrites.set(physical,meta);
+    try {
+        await persistMetaCandidate(expectedScope,expectations,validate);
+        if(fence)fence.uncertain=false;
+        // Confirmed rumor persistence carries the entire current metadata
+        // snapshot, resolving earlier authorization uncertainty as well.
+        else if(meta&&expectations.some(e=>e.present&&(e.key===metaKey('rumorMill')||e.key===controlsKey))){
+            const prior=rumorPermissionFences.get(meta);
+            if(prior?.uncertain){
+                prior.uncertain=false;
+                try{globalThis.window?.nwstRefreshRumorMill?.();}catch{}
+            }
+        }
+        if(promptFence)promptFence.uncertain=false;
+    }catch(error){
+        if(error?.code==='NWST_PERSISTENCE_UNCERTAIN' && (pendingInitialization(meta?.[metaKey(INITIALIZATION_KEY)])||expectations.some(e=>e.key===metaKey(INITIALIZATION_KEY))))markInitializationUncertain(meta);
+        if(riskWrite&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')uncertainRisk.add(meta);
+        if(characterWrite&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')uncertainCharacterLibrary.add(meta);
+        if(fence&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')fence.uncertain=true;
+        if(affectsPrompt&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')promptFence.uncertain=true;
+        if(affectsRiskPrompt&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')riskPromptFence.uncertain=true;
+        throw error;
+    }finally{
+        if(riskWrite){const active=captureChatScope();if(characterPhysicalKey(active)===physical&&active.metadataRef!==meta&&active.metadataRef)uncertainRisk.add(active.metadataRef);if(pendingRiskWrites.get(physical)===meta)pendingRiskWrites.delete(physical);}
+        if(characterWrite){
+            const active=captureChatScope();
+            if(characterPhysicalKey(active)===physical&&active.metadataRef!==meta&&active.metadataRef)
+                uncertainCharacterLibrary.add(active.metadataRef);
+            if(pendingCharacterWrites.get(physical)===meta)pendingCharacterWrites.delete(physical);
+        }
+        if(fence){
+            fence.pending=false;
+            try{globalThis.window?.nwstRefreshRumorMill?.();}catch{}
+        }
+        if(affectsRiskPrompt){
+            riskPromptFence.pending=false;
+            const active=captureChatScope();
+            if(characterPhysicalKey(active)===physical&&active.metadataRef&&active.metadataRef!==meta)riskPromptFences.set(active.metadataRef,{pending:false,uncertain:true});
+            if(pendingRiskPromptWrites.get(physical)===meta)pendingRiskPromptWrites.delete(physical);
+            invalidateRiskPrompt();
+        }
+        if(affectsPrompt)promptFence.pending=false;
+        if(promptFence)refreshRumorPrompt();
+    }
+}
+
+async function persistMetaCandidate(expectedScope, expectations = [], validate = null) {
     const ctx = SillyTavern.getContext();
     const currentChatId = ctx?.chatId || null;
     if (!currentChatId || !expectedScope || !isChatScopeActive(expectedScope)) {
@@ -614,6 +878,40 @@ async function persistMeta(expectedScope, expectations = []) {
 
     const meta = getChatMeta(expectedScope.chatId, 'stage metadata persistence', expectedScope);
     if (!meta) throw new ChatScopeChangedError();
+    // Reserve claim variants at the native transaction boundary, including
+    // author, semantic, direct, snapshot and import writes. Ordinary NWST
+    // writes never enter this path. Existing ledger history survives partial
+    // or older imports; explicit deletion of all NWST keys remains separate.
+    const stateKey=metaKey('rumorMill'), controlsKey=metaKey('rumorControls'), notebookKey=metaKey('notebook');
+    const hasSecretGrants=Object.keys(meta[controlsKey]?.secretPermissions||{}).length>0;
+    const clearAll=Object.keys(DEFAULTS).every(k=>expectations.some(e=>e.key===metaKey(k)&&!e.present));
+    const rumorTransaction=!clearAll&&(expectations.some(e=>e.present&&(e.key===stateKey||e.key===controlsKey))||
+        (hasSecretGrants&&expectations.some(e=>e.key===notebookKey||e.key===controlsKey))||
+        (meta[controlsKey]?.revokedSecretGrants?.length>0&&expectations.some(e=>e.key===controlsKey)));
+    if(rumorTransaction) {
+        const keys=[stateKey,controlsKey,notebookKey];
+        const baseline=keys.map(k=>JSON.stringify(meta[k]));
+        const incoming=k=>expectations.find(e=>e.key===k&&e.present)?.value;
+        const previous=normalizeRumorControls(meta[controlsKey]??DEFAULTS.rumorControls);
+        const proposed=normalizeRumorControls(expectations.some(e=>e.key===controlsKey&&!e.present)?DEFAULTS.rumorControls:incoming(controlsKey)??previous);
+        const state=normalizeRumorMill(incoming(stateKey)??meta[stateKey]??DEFAULTS.rumorMill);
+        const notebooks=[meta[notebookKey]??DEFAULTS.notebook];
+        if(incoming(notebookKey))notebooks.push(incoming(notebookKey));
+        const afterNotebook=expectations.some(e=>e.key===notebookKey)?incoming(notebookKey)??DEFAULTS.notebook:notebooks[0];
+        const reconciled=await reconcileSecretGrants(previous,proposed,notebooks[0],afterNotebook);
+        const reserved=await reservePotentialExposure(state,reconciled,previous,notebooks);
+        if(JSON.stringify(reserved)!==JSON.stringify(proposed)) {
+            reserved.revision=Math.max(proposed.revision,previous.revision+1);
+            expectations=expectations.filter(e=>e.key!==controlsKey);
+            expectations.push({key:controlsKey,present:true,value:normalizeRumorControls(reserved)});
+        }
+        const priorValidate=validate;
+        validate=()=>{
+            priorValidate?.();
+            if(keys.some((k,i)=>JSON.stringify(meta[k])!==baseline[i]))throw new Error('Rumor reservation inputs changed before persistence.');
+        };
+        validate();
+    }
     const adapter = await getStockSaveAdapter();
     if (!adapter || typeof adapter.saveQueued !== 'function') {
         throw new MetadataPersistenceError('SillyTavern stock chat persistence is unavailable.');
@@ -633,7 +931,18 @@ async function persistMeta(expectedScope, expectations = []) {
         throw new MetadataPersistenceError('SillyTavern stock low-level snapshot writer is unavailable.');
     }
 
-    await persistInsideOwnedQueueSlot(expectedScope, adapter, meta, expectations);
+    const alreadyUncertain=uncertainRumorExposure.has(meta);
+    const refreshPermissions=()=>{if(hasSecretGrants||expectations.some(e=>e.key===controlsKey&&Object.keys(e.value?.secretPermissions||{}).length)){
+        try{globalThis.window?.nwstRefreshRumorMill?.();}catch{}
+    }};
+    if(rumorTransaction){uncertainRumorExposure.add(meta);refreshPermissions();}
+    try {
+        await persistInsideOwnedQueueSlot(expectedScope, adapter, meta, expectations, validate);
+        if(rumorTransaction)uncertainRumorExposure.delete(meta);
+    } catch(error) {
+        if(rumorTransaction&&!alreadyUncertain&&error?.code!=='NWST_PERSISTENCE_UNCERTAIN')uncertainRumorExposure.delete(meta);
+        throw error;
+    }finally{if(rumorTransaction)refreshPermissions();}
 
     if (!isChatScopeActive(expectedScope)) throw new ChatScopeChangedError();
 }
@@ -659,6 +968,11 @@ function getChatData(chatId, dataType) {
     const meta = getChatMeta(chatId, `read ${dataType}`);
     if (!meta) return deepClone(DEFAULTS[dataType] ?? null);
 
+    if(ART_KEYS.includes(dataType)){const b=rawRiskBundle(meta);return deepClone(b?(dataType===ART_KEYS[0]?b.state:b.controls):null);}
+    if(CHARACTER_KEYS.includes(dataType)){
+        const decoded=rawCharacterBundle(meta);
+        return deepClone(dataType===CHARACTER_STATE?decoded.library.state:decoded.library.controls);
+    }
     const stored = meta[metaKey(dataType)];
     if (stored === undefined || stored === null) {
         return deepClone(DEFAULTS[dataType] ?? null);
@@ -675,20 +989,67 @@ function getChatData(chatId, dataType) {
  * @param {string} chatId - Accepted for API compatibility
  * @param {string} dataType
  * @param {*} value - JSON-serializable value to store
+ * Optional synchronous validate callback on setChatData: check at queue head
+ * and native snapshot with the original destination baseline. Legacy callers
+ * omit it and retain the original save behavior.
  * @returns {Promise<void>}
  */
-async function setChatDataNow(chatId, dataType, value, scope) {
+async function setChatDataNow(chatId, dataType, value, scope, validate = null) {
     const meta = getChatMeta(chatId, `write ${dataType}`, scope);
     if (!meta) {
         throw new Error(`Cannot save "${dataType}": chat metadata is unavailable or the active chat changed.`);
     }
 
     const key = metaKey(dataType);
-    const snapshot = deepClone(value);
-    await persistMeta(scope, [{ key, present: true, value: snapshot }]);
+    const snapshot = normalizeDataValue(dataType, deepClone(value));
+    const check = validate ? (insideOwnedMutation = false) => {
+        const result = insideOwnedMutation && dataType === 'notebook' && typeof validate.ownedNotebookMutation === 'function'
+            ? validate.ownedNotebookMutation() : validate();
+        if (result !== true) throw new Error('NWST mutation is no longer valid.');
+    } : null;
+    // The first validation runs at queue head, before this transaction owns
+    // any permission/exposure fence. Only subsequent checks within this same
+    // serialized mutation may distinguish its own pending fence.
+    check?.();
+    // Pair explicit identity-source corrections with affected current roster
+    // reconciliation. Do not backfill non-temporal community prose on rewind.
+    if(['aliasRegistry','secretsMeta'].includes(dataType)&&
+        JSON.stringify(getChatData(chatId,dataType))!==JSON.stringify(snapshot)&&
+        !getActiveStoryOperation(chatId)&&Object.prototype.hasOwnProperty.call(meta,metaKey(CHARACTER_STATE))){
+        const {initialized,library}=rawCharacterBundle(meta);
+        if(initialized&&!library.state.rosterRewindHold&&(library.controls.communityAdmissionVersion===1||library.state.evidenceFloor===undefined)){
+            const keys=[...CHARACTER_KEYS,...IDENTITY_SOURCE_KEYS],baseline=keys.map(k=>JSON.stringify(meta[metaKey(k)]));
+            const source=Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
+            const before=projectLegacyIdentitySources(source),after=projectLegacyIdentitySources({...source,[dataType]:snapshot});
+            const oldCandidates=new Set(before.candidates.map(c=>JSON.stringify(c)));
+            const changedLabels=new Set(after.candidates.filter(c=>!oldCandidates.has(JSON.stringify(c))).flatMap(c=>[c.displayName,...c.manualAliases]).map(nameKey));
+            const selected=(source.communities??[]).filter(c=>!c.locked&&after.communityMembers.find(r=>r.communityId===c.id)?.members.some(n=>changedLabels.has(nameKey(n))));
+            if(selected.length){
+                const day=source.worldState?.currentDay?.elapsedStoryDays;
+                const next=maintainCommunityIdentities(library,selected,after,{enroll:library.controls.automatic,upgrade:true,day:Number.isSafeInteger(day)&&day>=0?day:null});
+                if(JSON.stringify(next)!==JSON.stringify(library)){
+                    const epoch=getStoryOperationEpoch(chatId);
+                    const guard=()=>{check?.(true);if(getActiveStoryOperation(chatId)||getStoryOperationEpoch(chatId)!==epoch||keys.some((k,i)=>JSON.stringify(meta[metaKey(k)])!==baseline[i]))throw Error('Character Library source changed.');};
+                    guard();
+                    await persistMeta(scope,[{key,present:true,value:snapshot},...Object.entries(encodeCharacterBundle(next)).map(([k,value])=>({key:metaKey(k),present:true,value}))],guard);
+                    return;
+                }
+            }
+        }
+    }
+    if(dataType==='worldState'){
+        const risk=rawRiskBundle(meta);
+        if(risk&&elapsed(snapshot)!==elapsed(getChatData(chatId,'worldState'))){
+            const active=getActiveStoryOperation(chatId);
+            const pending=Object.values(getChatData(chatId,'snapshots')).filter(s=>s?.pendingDayAdvance||s?.pendingTimeSkip);
+            if(!active||pending.length!==1)throw Error('ART chronology change requires a guarded story boundary or explicit rebase.');
+        }
+    }
+    await persistMeta(scope, [{ key, present: true, value: snapshot }], check ? () => check(true) : null);
 }
 
-function setChatData(chatId, dataType, value) {
+function setChatData(chatId, dataType, value, validate = null) {
+    if(ART_KEYS.includes(dataType)||CHARACTER_KEYS.includes(dataType))return Promise.reject(new Error('Use an atomic Character Library bundle transaction.'));
     const snapshot = deepClone(value);
     let scope;
     try {
@@ -696,15 +1057,21 @@ function setChatData(chatId, dataType, value) {
     } catch (error) {
         return Promise.reject(error);
     }
-    return enqueueMetaMutation(chatScopeKey(scope), () => setChatDataNow(chatId, dataType, snapshot, scope));
+    const expected = validate ? JSON.stringify(getChatData(chatId, dataType)) : null;
+    const check = validate ? () => validate() === true && JSON.stringify(getChatData(chatId, dataType)) === expected : null;
+    if(check && dataType==='notebook' && typeof validate.ownedNotebookMutation==='function')
+        check.ownedNotebookMutation=()=>validate.ownedNotebookMutation()===true && JSON.stringify(getChatData(chatId,dataType))===expected;
+    return enqueueMetaMutation(chatScopeKey(scope), () => setChatDataNow(chatId, dataType, snapshot, scope, check));
 }
 
 /**
  * Serialize a data-type read, validation/mutation, and durable save as one
  * chat-owned transaction. The mutator must be synchronous and return the next
- * complete value; it receives a clone of the freshest queued value.
+ * complete value; it receives a clone of the freshest queued value. Optional
+ * validate uses the fresh queue-head value as its native snapshot baseline.
  */
-function mutateChatData(chatId, dataType, mutator) {
+function mutateChatData(chatId, dataType, mutator, validate = null) {
+    if(ART_KEYS.includes(dataType)||CHARACTER_KEYS.includes(dataType))return Promise.reject(new Error('Use an atomic Character Library bundle transaction.'));
     let scope;
     try {
         scope = captureExpectedScope(chatId, `mutate "${dataType}"`);
@@ -719,13 +1086,23 @@ function mutateChatData(chatId, dataType, mutator) {
         const current = Object.prototype.hasOwnProperty.call(meta, key)
             ? deepClone(meta[key])
             : deepClone(DEFAULTS[dataType] ?? null);
+        const expected = validate ? JSON.stringify(getChatData(chatId, dataType)) : null;
+        const check = validate ? (insideOwnedMutation = false) => {
+            const result = insideOwnedMutation && dataType === 'notebook' && typeof validate.ownedNotebookMutation === 'function'
+                ? validate.ownedNotebookMutation() : validate();
+            if (result !== true || JSON.stringify(getChatData(chatId, dataType)) !== expected)
+                throw new Error('NWST mutation is no longer valid.');
+        } : null;
+        // First check the ordinary guard at queue head; allow the special
+        // owned guard only inside this exact mutation's native fence.
+        check?.();
         const next = mutator(current);
         if (next && typeof next.then === 'function') {
             throw new Error('NWST mutateChatData mutators must be synchronous.');
         }
         if (next === undefined) return deepClone(current);
-        const snapshot = deepClone(next);
-        await persistMeta(scope, [{ key, present: true, value: snapshot }]);
+        const snapshot = normalizeDataValue(dataType, deepClone(next));
+        await persistMeta(scope, [{ key, present: true, value: snapshot }], check ? () => check(true) : null);
         return deepClone(snapshot);
     });
 }
@@ -747,6 +1124,7 @@ async function deleteChatDataNow(chatId, dataType, scope) {
 }
 
 function deleteChatData(chatId, dataType) {
+    if(ART_KEYS.includes(dataType)||CHARACTER_KEYS.includes(dataType))return Promise.reject(new Error('Use explicit whole-library/chat reset.'));
     let scope;
     try {
         scope = captureExpectedScope(chatId, `delete "${dataType}"`);
@@ -776,9 +1154,15 @@ function chatDataExists(chatId, dataType) {
  * @param {string} chatId - Accepted for API compatibility
  * @returns {object}
  */
-function getAllChatData(chatId) {
+function getAllChatData(chatId, { preserveUninitializedCharacterLibrary=false }={}) {
+    // Exports must represent absence, not synthesize a valid initialized pair.
+    // Internal snapshots retain the prior default-returning behavior.
+    const initialized=preserveUninitializedCharacterLibrary
+        ? readStoredCharacterLibrary(chatId).initialized : true;
     const result = {};
     for (const dataType of Object.keys(DEFAULTS)) {
+        if(preserveUninitializedCharacterLibrary&&dataType===INITIALIZATION_KEY)continue;
+        if(!initialized&&CHARACTER_KEYS.includes(dataType))continue;
         result[dataType] = getChatData(chatId, dataType);
     }
     return result;
@@ -793,7 +1177,7 @@ function getAllChatData(chatId) {
  * @param {object} dataBundle - Object with data types as keys
  * @returns {Promise<void>}
  */
-async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope) {
+async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope, validate = null, liveBackfill = false, legacyCharacterImport = false, riskRebase = false) {
     if (!dataBundle) return;
 
     const meta = getChatMeta(chatId, 'bulk write', scope);
@@ -801,26 +1185,70 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope)
         throw new Error('Cannot import NWST data: chat metadata is unavailable or the active chat changed.');
     }
 
-    // Compare inside the serialized transaction, not before waiting in the queue.
-    if (expectedData) {
-        for (const [type, expected] of Object.entries(expectedData)) {
-            if (JSON.stringify(getChatData(chatId, type)) !== JSON.stringify(expected)) {
-                throw new Error('NWST data changed while this review was open. Refresh and review again.');
+    // Check both at the metadata-queue head and at native snapshot capture.
+    // Expected values and caller validity must survive the host carrier await.
+    const importEpoch=getStoryOperationEpoch(chatId);
+    const validateTransaction = () => {
+        if(legacyCharacterImport&&(getActiveStoryOperation(chatId)||getStoryOperationEpoch(chatId)!==importEpoch||Object.values(getChatData(chatId,'snapshots')).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip)))throw Error('Cannot import during a story operation or recovery.');
+        if (validate && validate() !== true) throw new Error('NWST mutation is no longer valid.');
+        if (expectedData) {
+            for (const [type, expected] of Object.entries(expectedData)) {
+                if (JSON.stringify(getChatData(chatId, type)) !== JSON.stringify(expected)) {
+                    throw new Error('NWST data changed while this review was open. Refresh and review again.');
+                }
             }
         }
+    };
+    validateTransaction();
+    if(legacyCharacterImport)dataBundle={...dataBundle,[INITIALIZATION_KEY]:null};
+    const hasRisk=ART_KEYS.some(k=>Object.hasOwn(dataBundle,k));
+    const oldRisk=rawRiskBundle(meta);
+    if(legacyCharacterImport){
+        if(getActiveStoryOperation(chatId)||Object.values(getChatData(chatId,'snapshots')).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip))throw Error('Cannot import during a story operation or recovery.');
+        if(hasRisk||oldRisk&&Object.hasOwn(dataBundle,'worldState')){
+            const incoming=hasRisk?decodeRiskBundle(dataBundle):null;
+            const day=elapsed(dataBundle.worldState??getChatData(chatId,'worldState'));
+            dataBundle={...dataBundle,...encodeRiskBundle(mergeRiskImport(oldRisk,incoming,day))};
+        }
+    }else{
+        if(hasRisk){
+            if(!oldRisk&&ART_KEYS.every(k=>Object.hasOwn(dataBundle,k)&&dataBundle[k]===null)){dataBundle={...dataBundle};for(const k of ART_KEYS)delete dataBundle[k];}
+            else throw Error('Use guarded ART transaction or explicit import.');
+        }
+        if(oldRisk&&Object.hasOwn(dataBundle,'worldState')&&elapsed(dataBundle.worldState)!==elapsed(getChatData(chatId,'worldState'))){
+            if(!riskRebase)throw Error('ART chronology change requires explicit rebase.');
+            dataBundle={...dataBundle,...encodeRiskBundle(rebaseRisk(oldRisk,elapsed(dataBundle.worldState)))};
+        }
+    }
+    // A pre-library full narrative import must not retain abandoned future
+    // profile facts. Keep explicit durable user controls, seed ONLY imported
+    // identity sources, and carry the resulting pair in the SAME native save.
+    const hasPair=CHARACTER_KEYS.some(k=>Object.prototype.hasOwnProperty.call(dataBundle,k));
+    if(hasPair){
+        const decoded=decodeCharacterBundle(dataBundle);
+        const upgraded=Array.isArray(dataBundle.communities)?upgradeCommunityMembership(decoded.library,dataBundle.communities,projectLegacyIdentitySources(dataBundle)):decoded.library;
+        dataBundle={...dataBundle,...encodeCharacterBundle(upgraded)};
+    }else if(legacyCharacterImport&&IDENTITY_SOURCE_KEYS.some(k=>['events','communities','notebook','aliasRegistry','secretsMeta'].includes(k)&&Object.prototype.hasOwnProperty.call(dataBundle,k))){
+        const old=rawCharacterBundle(meta).library;
+        const reset=rewindCharacterBundle(old,undefined);
+        const seeded=seedLegacyCharacterBundle(reset,{...dataBundle,notebook:Object.prototype.hasOwnProperty.call(dataBundle,'notebook')?dataBundle.notebook:getChatData(chatId,'notebook')});
+        dataBundle={...dataBundle,...encodeCharacterBundle(seeded.library)};
     }
     const expectations = [];
 
     for (const [dataType, value] of Object.entries(dataBundle)) {
         if (!Object.prototype.hasOwnProperty.call(DEFAULTS, dataType)) continue;
-        let normalizedValue = deepClone(value);
+        let normalizedValue = normalizeDataValue(dataType, deepClone(value));
+        if(dataType==='communities'&&Array.isArray(normalizedValue))for(const c of normalizedValue){
+            if(c&&typeof c==='object')communityMetadata(c);
+        }
         if (dataType === 'notebook' && normalizedValue && typeof normalizedValue === 'object') {
             // Older exports predate the Hidden Intentions Notebook ledger.
             // Materialize the empty section during import so the next export is
             // already canonical even before the first intention scan runs.
             if (!Array.isArray(normalizedValue.hiddenIntentions)) normalizedValue.hiddenIntentions = [];
         }
-        if (dataType === 'hiddenIntentionsState' && normalizedValue && typeof normalizedValue === 'object') {
+        if (!liveBackfill && dataType === 'hiddenIntentionsState' && normalizedValue && typeof normalizedValue === 'object') {
             // Never import an in-flight lock from a different browser/session.
             normalizedValue.scanInProgress = false;
             normalizedValue.backfillInProgress = false;
@@ -828,10 +1256,10 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope)
         expectations.push({ key: metaKey(dataType), present: true, value: normalizedValue });
     }
 
-    await persistMeta(scope, expectations);
+    await persistMeta(scope, expectations, (validate || expectedData || legacyCharacterImport) ? validateTransaction : null);
 }
 
-function setAllChatData(chatId, dataBundle, expectedData = null) {
+function setAllChatData(chatId, dataBundle, expectedData = null, validate = null, options = {}) {
     // Validate and freeze the entire payload before the first metadata mutation.
     const snapshot = deepClone(dataBundle);
     const expected = expectedData == null ? null : deepClone(expectedData);
@@ -841,7 +1269,111 @@ function setAllChatData(chatId, dataBundle, expectedData = null) {
     } catch (error) {
         return Promise.reject(error);
     }
-    return enqueueMetaMutation(chatScopeKey(scope), () => setAllChatDataNow(chatId, snapshot, expected, scope));
+    return enqueueMetaMutation(chatScopeKey(scope), () => setAllChatDataNow(chatId, snapshot, expected, scope, validate, false, options.legacyCharacterImport===true, options.riskRebase===true));
+}
+
+/** Strict native reader: no implicit migration and no uncertain data. */
+export function readStoredCharacterLibrary(chatId) {
+    const scope=captureExpectedScope(chatId,'read Character Library');
+    const meta=getChatMeta(chatId,'read Character Library',scope);
+    if(!meta)throw new ChatScopeChangedError();
+    return rawCharacterBundle(meta);
+}
+
+/** Native RMW of both slots, optionally the existing alias blacklist or world
+ * state for an atomic identity suppression / timeline boundary. Mutator runs
+ * synchronously at queue head. Source checks are repeated in the carrier. */
+export function mutateStoredCharacterLibrary(chatId,mutator,validate=null){
+    let scope;
+    try{scope=captureExpectedScope(chatId,'mutate Character Library');}
+    catch(error){return Promise.reject(error);}
+    return enqueueMetaMutation(chatScopeKey(scope),async()=>{
+        const meta=getChatMeta(chatId,'mutate Character Library',scope);
+        if(!meta)throw new ChatScopeChangedError();
+        const previous=rawCharacterBundle(meta);
+        const keys=[...CHARACTER_KEYS,...IDENTITY_SOURCE_KEYS];
+        const baseline=keys.map(k=>JSON.stringify(meta[metaKey(k)]));
+        const sources=Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
+        const check=()=>{
+            if(!isChatScopeActive(scope)||validate&&validate()!==true||
+                keys.some((k,i)=>JSON.stringify(meta[metaKey(k)])!==baseline[i]))
+                throw new Error('Character Library transaction inputs changed.');
+            characterUncertain(meta);
+        };
+        check();
+        const proposal=mutator(previous,sources);
+        if(proposal===undefined)return {library:previous.library,unchanged:true};
+        if(!proposal||proposal.then||!proposal.library)invalid('Invalid synchronous Character Library mutation.');
+        const values=encodeCharacterBundle(proposal.library);
+        if(Object.prototype.hasOwnProperty.call(proposal,'aliasBlacklist')){
+            if(!Array.isArray(proposal.aliasBlacklist))invalid('Invalid legacy alias blacklist.');
+            values.aliasBlacklist=deepClone(proposal.aliasBlacklist);
+        }
+        if(Object.prototype.hasOwnProperty.call(proposal,'worldState'))values.worldState=deepClone(proposal.worldState);
+        if(Object.hasOwn(proposal,'ambientRiskRestore')){
+            const old=rawRiskBundle(meta);
+            if(old)Object.assign(values,encodeRiskBundle(rewindRisk(old,proposal.ambientRiskRestore,elapsed(values.worldState??getChatData(chatId,'worldState')))));
+        }
+        if(Object.prototype.hasOwnProperty.call(proposal,'communities')){
+            if(!Array.isArray(proposal.communities))invalid('Invalid communities candidate.');
+            values.communities=deepClone(proposal.communities);
+        }
+        const expectations=Object.entries(values).map(([k,value])=>({key:metaKey(k),present:true,value}));
+        await persistMeta(scope,expectations,check);
+        return {library:decodeCharacterBundle(values).library,result:deepClone(proposal.result??null)};
+    });
+}
+
+// The existing CL/Communities projection boundary owns legacy source
+// filtering; the ART simulator only receives the narrow result.
+export function readStoredRiskCommunities(chatId){
+    const scope=captureExpectedScope(chatId,'read ART community projection');
+    const sources=Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
+    if(!isChatScopeActive(scope))throw new ChatScopeChangedError();
+    return projectRiskCommunities(sources.communities,projectLegacyIdentitySources(sources));
+}
+export function readStoredAmbientRisk(chatId){
+    const scope=captureExpectedScope(chatId,'read ART');
+    const meta=getChatMeta(chatId,'read ART',scope);
+    if(!meta)throw new ChatScopeChangedError();
+    return rawRiskBundle(meta);
+}
+export function mutateStoredAmbientRisk(chatId,mutator,validate=null){
+    let scope;try{scope=captureExpectedScope(chatId,'mutate ART');}catch(e){return Promise.reject(e);}
+    return enqueueMetaMutation(chatScopeKey(scope),async()=>{
+        const meta=getChatMeta(chatId,'mutate ART',scope);
+        if(!meta)throw new ChatScopeChangedError();
+        const previous=rawRiskBundle(meta);
+        const keys=[...ART_KEYS,'snapshots','worldState',...CHARACTER_KEYS,'communities'];
+        const baseline=keys.map(k=>JSON.stringify(meta[metaKey(k)]));
+        const check=()=>{
+            if(!isChatScopeActive(scope)||validate&&validate()!==true||keys.some((k,i)=>JSON.stringify(meta[metaKey(k)])!==baseline[i]))throw Error('ART transaction inputs changed.');
+            riskUncertain(meta);
+        };
+        check();const proposal=mutator(previous,{worldState:getChatData(chatId,'worldState'),snapshots:getChatData(chatId,'snapshots')});
+        if(proposal===undefined)return previous;
+        if(!proposal||proposal.then||!Object.hasOwn(proposal,'bundle'))throw Error('Invalid synchronous ART mutation.');
+        const values=encodeRiskBundle(proposal.bundle);
+        const decoded=decodeRiskBundle(values);
+        if(decoded&&decoded.state.cursor!==elapsed(getChatData(chatId,'worldState')))throw Error('ART cursor does not match current world.');
+        if(Object.hasOwn(proposal,'snapshots'))values.snapshots=normalizeDataValue('snapshots',proposal.snapshots);
+        await persistMeta(scope,Object.entries(values).map(([k,value])=>({key:metaKey(k),present:true,value})),check);
+        return decoded;
+    });
+}
+
+// Internal live backfill transaction, not an import. Commit the ledger,
+// progress and recovery checkpoint as one native candidate.
+export function commitBackfillBundle(chatId, bundle, expected, validate) {
+    const keys = 'hiddenIntentionsBackfillCheckpoint,hiddenIntentionsState,notebook';
+    if (typeof validate !== 'function' || !bundle || !expected || Object.keys(bundle).sort().join(',') !== keys || Object.keys(expected).sort().join(',') !== keys) {
+        return Promise.reject(new Error('Invalid Hidden Intentions backfill transaction.'));
+    }
+    const snapshot = deepClone(bundle), baseline = deepClone(expected);
+    let scope;
+    try { scope = captureExpectedScope(chatId, 'commit Hidden Intentions backfill'); }
+    catch (error) { return Promise.reject(error); }
+    return enqueueMetaMutation(chatScopeKey(scope), () => setAllChatDataNow(chatId, snapshot, baseline, scope, validate, true));
 }
 
 /**

@@ -180,14 +180,14 @@ export function refreshEventsUI() {
 
         html += `<div class="nwst-event-group">`;
         html += `<div class="nwst-event-group-hdr">`;
-        html += `<div class="nwst-lbl" style="margin-bottom:0">${tier.label}</div>`;
+        html += `<div class="nwst-lbl nwst-event-group-title" style="margin-bottom:0">${tier.label}</div>`;
         if (!tier.noRegen) {
             html += `<button class="menu_button nwst-btn-regen nwst-events-tier-regen" style="font-size:11px;padding:3px 9px" data-tier="${tier.key}">✦ Generate</button>`;
         } else {
-            html += `<div style="font-size:11px;color:#999">The roleplaying model may introduce these whenever narratively appropriate</div>`;
+            html += `<div class="nwst-event-group-note">The roleplaying model may introduce these whenever narratively appropriate</div>`;
         }
         if (tier.key === 'persistent') {
-            html += `<div style="font-size:11px;color:#999;margin-left:auto">Persists until its explicit resolution condition is shown in the narrative · max 3 active</div>`;
+            html += `<div class="nwst-event-group-note">Persists until its explicit resolution condition is shown in the narrative · max 3 active</div>`;
         }
         html += `</div>`;
 

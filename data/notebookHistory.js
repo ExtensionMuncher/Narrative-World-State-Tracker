@@ -20,7 +20,7 @@
 
 import { getNotebook, saveNotebook } from './notebook.js';
 import { getChatData, setChatData } from './storage.js';
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId } from '../utils.js?v=1.3.92';
 
 const MAX_HISTORY = 15;  // last N scanner mutations are undoable
 
@@ -31,10 +31,10 @@ function loadHistory() {
     return { entries: h.entries, cursor: typeof h.cursor === 'number' ? h.cursor : h.entries.length };
 }
 
-async function saveHistory(history) {
+async function saveHistory(history, validate = null) {
     const chatId = getChatId();
     if (!chatId) return;
-    await setChatData(chatId, 'notebookHistory', history);
+    await setChatData(chatId, 'notebookHistory', history, validate);
 }
 
 // ── Mutation collection ─────────────────────────────────────────────────────
@@ -75,7 +75,7 @@ export function discardMutationBatch() {
 }
 
 /** Commit the collected ops as one undoable history entry (if any destructive ops occurred). */
-export async function commitMutationBatch() {
+export async function commitMutationBatch(validate = null) {
     if (!_pendingOps || _pendingOps.length === 0) {
         _pendingOps = null;
         return;
@@ -98,7 +98,7 @@ export async function commitMutationBatch() {
     }
     history.cursor = history.entries.length;
 
-    await saveHistory(history);
+    await saveHistory(history, validate);
     _pendingOps = null;
 }
 

@@ -9,11 +9,12 @@
 // and the individual tab modules (home.js, events.js, worldState.js, etc.).
 // =============================================================================
 
-import { buildHomeTab, refreshHomeUI } from './home.js?v=1.3.88';
-import { buildSettingsTab, refreshSettingsUI } from './settings.js?v=1.3.88';
+import { buildHomeTab, refreshHomeUI } from './home.js?v=1.3.92';
+import { buildSettingsTab, refreshSettingsUI } from './settings.js?v=1.3.92';
 import { buildEventsTab, refreshEventsUI } from './events.js';
 import { buildWorldStateTab, refreshWorldStateUI } from './worldState.js';
 import { buildNotebookTab, refreshNotebookUI, collapseHiddenIntentionsForNotebookExit } from './notebook.js';
+import { buildCharacterLibraryTab, refreshCharacterLibraryUI } from './characterLibrary.js';
 import { dlog } from "../lib/debug.js";
 
 // ── Module state ──────────────────────────────────────────────────────────
@@ -24,6 +25,7 @@ const builtTabs = {
     events: false,
     world: false,
     notebook: false,
+    characters: false,
     settings: false
 };
 
@@ -77,6 +79,9 @@ function buildTab(tabName) {
             case 'notebook':
                 buildNotebookTab();
                 break;
+            case 'characters':
+                buildCharacterLibraryTab();
+                break;
             case 'settings':
                 buildSettingsTab();
                 break;
@@ -100,6 +105,9 @@ function refreshTab(tabName) {
                 break;
             case 'notebook':
                 refreshNotebookUI();
+                break;
+            case 'characters':
+                refreshCharacterLibraryUI();
                 break;
             case 'settings':
                 refreshSettingsUI();
@@ -200,6 +208,7 @@ if (typeof window !== 'undefined') {
     };
 
     window.nwstRefreshTabs = function(...tabNames) {
+        if (builtTabs.characters && !tabNames.includes('characters')) tabNames.push('characters');
         for (const tabName of tabNames) {
             try {
                 refreshTab(tabName);

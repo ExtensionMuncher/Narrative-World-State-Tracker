@@ -7,8 +7,8 @@
 // state tracks cadence, dirty actors, and scan diagnostics.
 // =============================================================================
 
-import { getNotebook, saveNotebook } from './notebook.js';
-import { getChatData, setChatData } from './storage.js';
+import { getNotebook } from './notebook.js';
+import { getChatData, setChatData, mutateChatData, commitBackfillBundle } from './storage.js';
 
 export const INTENTION_TYPES = Object.freeze(['objective', 'active_plan', 'commitment', 'ongoing_priority', 'contingency', 'emerging_interest']);
 export const INTENTION_DOMAINS = Object.freeze([
@@ -186,20 +186,33 @@ export function getHiddenIntentions(chatId) {
         : [];
 }
 
-export async function saveHiddenIntentions(chatId, intentions) {
-    const notebook = getNotebook(chatId);
-    notebook.hiddenIntentions = Array.isArray(intentions)
-        ? intentions.map(normalizeHiddenIntention)
-        : [];
-    await saveNotebook(chatId, notebook);
-    return notebook.hiddenIntentions;
+// An HI replacement owns only the HI section, never a captured Notebook.
+// Preserve unrelated queue-head changes (including Secret cooldown stamps)
+// but reject genuine concurrent HI edits, including raw/legacy differences.
+async function replaceHiddenIntentions(chatId, intentions, validate = null) {
+    const section = () => getChatData(chatId, 'notebook')?.hiddenIntentions;
+    const baseline = JSON.stringify(section());
+    const unchanged = () => JSON.stringify(section()) === baseline;
+    const valid = () => unchanged() && (!validate || validate() === true);
+    if (typeof validate?.ownedNotebookMutation === 'function') {
+        valid.ownedNotebookMutation = () => unchanged() && validate.ownedNotebookMutation() === true;
+    }
+    const next = clone(intentions);
+    const saved = await mutateChatData(chatId, 'notebook', notebook => {
+        const fresh = notebook && typeof notebook === 'object' && !Array.isArray(notebook) ? notebook : getNotebook(chatId);
+        fresh.hiddenIntentions = next;
+        return fresh;
+    }, valid);
+    return saved.hiddenIntentions;
+}
+
+export async function saveHiddenIntentions(chatId, intentions, validate = null) {
+    return replaceHiddenIntentions(chatId, Array.isArray(intentions)
+        ? intentions.map(normalizeHiddenIntention) : [], validate);
 }
 
 async function saveRawHiddenIntentions(chatId, intentions) {
-    const notebook = getNotebook(chatId);
-    notebook.hiddenIntentions = Array.isArray(intentions) ? clone(intentions) : [];
-    await saveNotebook(chatId, notebook);
-    return notebook.hiddenIntentions;
+    return replaceHiddenIntentions(chatId, Array.isArray(intentions) ? clone(intentions) : []);
 }
 
 export function getHiddenIntention(chatId, intentionId) {
@@ -605,12 +618,12 @@ function repairCharacterCardActors(records, report, changedIds) {
         .map(record => replacements.get(record.id) || record);
 }
 
-export async function repairHiddenIntentions(chatId, { createBackup = true, source = 'manual' } = {}) {
+export async function repairHiddenIntentions(chatId, { createBackup = true, source = 'manual', draft = null } = {}) {
     const notebook = getNotebook(chatId);
-    const original = Array.isArray(notebook.hiddenIntentions) ? clone(notebook.hiddenIntentions) : [];
-    const originalState = getHiddenIntentionsState(chatId);
+    const original = draft ? clone(draft.list) : (Array.isArray(notebook.hiddenIntentions) ? clone(notebook.hiddenIntentions) : []);
+    const originalState = draft ? draft.state : getHiddenIntentionsState(chatId);
     const previousBackup = getHiddenIntentionsRepairBackup(chatId);
-    if (createBackup) {
+    if (createBackup && !draft) {
         await setChatData(chatId, 'hiddenIntentionsRepairBackup', {
             createdAt: Date.now(),
             source: String(source || 'manual'),
@@ -674,8 +687,11 @@ export async function repairHiddenIntentions(chatId, { createBackup = true, sour
 
     repaired = repairCharacterCardActors(repaired, report, changedIds);
     report.changed = changedIds.size;
+    const summary = `${report.changed}/${report.inspected} repaired; ${report.closedNextActionsCleared} closed next action(s) cleared; ${report.reinforcementTimestampsCorrected} reinforcement timestamp(s) corrected; ${report.lifecycleNormalized} lifecycle normalization(s); ${report.wordingCorrections} wording correction(s); ${report.compoundRecordsTrimmed} compound record(s) trimmed; ${report.cardActorRecordsMerged} strict duplicate character-card record(s) merged; ${report.cardActorRecordsReassigned} character-card record(s) reassigned; ${report.priorMergedCardRecordsRecovered} previously merged record(s) restored; ${report.cardActorRecordsUnresolved} unresolved card record(s); 0 LLM calls.`;
+    // Dry-run finalization lets the caller commit repair with its ledger and
+    // resume marker; no intermediate writes or backup restoration.
+    if (draft) return { ...report, summary, list: repaired };
     await saveHiddenIntentions(chatId, repaired);
-    const summary = `${report.changed}/${report.inspected} repaired; ${report.closedNextActionsCleared} closed next action(s) cleared; ${report.reinforcementTimestampsCorrected} reinforcement timestamp(s) corrected; ${report.lifecycleNormalized} lifecycle normalization(s); ${report.cardActorRecordsMerged} strict duplicate character-card record(s) merged; ${report.cardActorRecordsReassigned} character-card record(s) reassigned; ${report.priorMergedCardRecordsRecovered} previously merged record(s) restored; ${report.cardActorRecordsUnresolved} unresolved card record(s); 0 LLM calls.`;
     await saveHiddenIntentionsState(chatId, {
         ...getHiddenIntentionsState(chatId),
         lastRepairAt: Date.now(),
@@ -755,6 +771,7 @@ const DEFAULT_RUNTIME_STATE = Object.freeze({
     backfillPlanVersion: 0,
     backfillPlanSignature: '',
     backfillSourceMessageCount: 0,
+    backfillSourceRevision: '',
     backfillNarrativeTokenBudget: 0,
     backfillNarrativeCharTarget: 0,
     backfillRequestCharLimit: 0,
@@ -839,7 +856,7 @@ export function getHiddenIntentionsState(chatId) {
     return state;
 }
 
-export async function saveHiddenIntentionsState(chatId, state) {
+function normalizeHiddenIntentionsState(chatId, state) {
     const normalized = {
         ...getHiddenIntentionsState(chatId),
         ...clone(state || {})
@@ -894,6 +911,7 @@ export async function saveHiddenIntentionsState(chatId, state) {
     normalized.lastRepairSource = String(normalized.lastRepairSource || '').slice(0, 80);
     normalized.lastRepairSummary = String(normalized.lastRepairSummary || '').slice(0, 1200);
     normalized.backfillPlanSignature = String(normalized.backfillPlanSignature || '').slice(0, 4000);
+    normalized.backfillSourceRevision = String(normalized.backfillSourceRevision || '').slice(0, 100);
     normalized.backfillFinalPassCompleted = normalized.backfillFinalPassCompleted === true;
     normalized.worldDirty = normalized.worldDirty === true;
     normalized.scanInProgress = normalized.scanInProgress === true;
@@ -908,8 +926,25 @@ export async function saveHiddenIntentionsState(chatId, state) {
         'backfillStartedAt', 'backfillFinishedAt'
     ]) normalized[key] = Math.max(0, Number.isFinite(Number(normalized[key])) ? Math.floor(Number(normalized[key])) : 0);
     normalized.backfillSummary = String(normalized.backfillSummary || '').trim();
-    await setChatData(chatId, 'hiddenIntentionsState', normalized);
     return normalized;
+}
+
+export async function saveHiddenIntentionsState(chatId, state, validate = null) {
+    const normalized = normalizeHiddenIntentionsState(chatId, state);
+    await setChatData(chatId, 'hiddenIntentionsState', normalized, validate);
+    return normalized;
+}
+
+// A segment and its progress must either land together or not at all.
+export async function commitHiddenIntentionsBackfill(chatId, { intentions, state, source }, validate) {
+    if (!validate()) throw new Error('Hidden Intentions backfill context changed.');
+    const expected = Object.fromEntries(['notebook','hiddenIntentionsState','hiddenIntentionsBackfillCheckpoint'].map(key => [key, getChatData(chatId,key)]));
+    const notebook = getNotebook(chatId);
+    notebook.hiddenIntentions = intentions.map(normalizeHiddenIntention);
+    const normalized = normalizeHiddenIntentionsState(chatId, state);
+    const checkpoint = { savedAt: Date.now(), source, intentions: clone(notebook.hiddenIntentions), runtimeState: clone(normalized) };
+    await commitBackfillBundle(chatId, { notebook, hiddenIntentionsState: normalized, hiddenIntentionsBackfillCheckpoint: checkpoint }, expected, validate);
+    return checkpoint;
 }
 
 export async function resetHiddenIntentionsState(chatId) {

@@ -15,9 +15,9 @@
 //     there is no LLM call on the prompt path.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId } from '../utils.js?v=1.3.92';
 import { isEnabled, isPaused, getHiddenIntentionsConfig } from '../settings.js';
-import { getHiddenIntentions } from '../data/hiddenIntentions.js';
+import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.3.92';
 import { getTrackedEvents } from '../data/events.js';
 import { getSceneContext } from './secretsSidecar.js';
 import { dlog } from '../lib/debug.js';

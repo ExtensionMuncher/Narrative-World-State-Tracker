@@ -29,6 +29,7 @@ import {
 } from '../settings.js';
 
 import { getSettingContext, saveSettingContext, getSettingContextProfiles, saveSettingContextProfiles, createSettingContextProfile, setActiveSettingContextProfile, deleteSettingContextProfile, getWorldState, saveWorldState, getSeasonConfig, saveSeasonConfig, getCalendarConfig, saveCalendarConfig, getCurrentDay, updateCurrentDay, getStartDate, saveStartDate, getEraPin, saveEraPin } from '../data/worldState.js';
+import { enabledMoonSlots } from '../lib/moonIdentity.js';
 import { getMoonConfig, saveMoonConfig, updateMoonConfig, getMoonPhenomenonOverrides, saveMoonPhenomenonOverrides, MOON_OVERRIDE_PHENOMENA } from '../data/moons.js';
 import { parseUserDate, parseDisplayDate, parseCurrentCalendarDate, daysBetweenCalendarDates, computeDeterministicDate, advanceCurrentCalendarDate, extractYearFromText, dateFromDayCount, dayOfYearFor, monthLengthsFor, gregorianWeekdayIndex, ordinalSuffix, formatYear, monthNamesFor, yearLengthFor, calendarMonthLayoutFor, calendarDateForBaseMonthDay, calendarMonthInfoForDate, isLunisolarCalendar } from '../lib/calendarMath.js';
 import { SPECIAL_DAY_CATEGORIES } from '../data/specialDays.js';
@@ -42,14 +43,15 @@ import {
 import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js';
 import { download } from '../../../../utils.js';
 import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData } from '../data/storage.js';
-import { runBatchScan } from '../llm/batchScan.js?v=1.3.88';
+import { runBatchScan } from '../llm/batchScan.js?v=1.3.92';
 import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js';
-import { rebaseElapsedStoryDays } from '../data/timeMigration.js';
+import { rebaseElapsedStoryDays, preflightElapsedStoryRebase } from '../data/timeMigration.js';
 import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile, setActiveWeatherProfile, deleteWeatherProfile, makeDefaultWeatherProfile, upsertWeatherProfile, profileSummary, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS, normalizeRegionalHazards } from '../data/severeWeather.js';
 import { analyzeSettingContextToWeatherProfile, analyzeRegionalHazardsForProfiles } from '../llm/weatherProfile.js';
 import { getContextSnapshots, getContextSnapshot, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js';
+import { populateNarrationProfileSelect, syncNarrationProfileSelects } from './ambientRiskConnection.js';
 import { dlog } from '../lib/debug.js';
-import { startLongOperationToast } from '../utils.js?v=1.3.88';
+import { startLongOperationToast } from '../utils.js?v=1.3.92';
 
 // ── Build the Settings tab HTML ───────────────────────────────────────────
 
@@ -109,6 +111,11 @@ export function buildSettingsTab() {
                         Reconciles durable private NPC objectives, plans, contingencies, and whether they were acted upon. Use a model with restrained social reasoning and good character judgment. By default this inherits the Planning profile.
                     </div>
                     <select id="nwst-setting-hiddenIntentionsLLM" style="margin-bottom:12px"></select>
+
+                    <div style="font-size:12px;color:#ccc;margin-top:4px;margin-bottom:4px">
+                        <strong>ART Narration Override</strong> — optional connection profile for Ambient Risk Tracker LLM narration (when enabled in ART settings). Defaults to the Planning profile.
+                    </div>
+                    <select id="nwst-setting-ambientRiskNarrationLLM" style="margin-bottom:12px"></select>
 
                     <!-- No-think (per connection profile) -->
                     <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#888;margin-bottom:4px">No-think (per profile)</div>
@@ -1009,9 +1016,11 @@ export function buildSettingsTab() {
             <div class="nwst-accordion-body" id="nwst-accordion-batchscan">
                 <div class="nwst-card">
                     <div style="font-size:12px;color:#666;margin-bottom:10px;line-height:1.5">
-                        Scan your full chat history to generate an initial world state. Creates a current day entry, populates the event horizon, fills active world conditions, seeds the notebook, groups detected communities, then runs dedicated Hidden Intentions generation for the highest-priority NPCs. Additional eligible actors remain queued for later cadence. Runs once — does not overwrite existing data.
+                        Scan your full chat history to generate an initial world state. Creates a current day entry, populates the event horizon, fills active world conditions, seeds the notebook, groups detected communities, then runs dedicated Hidden Intentions generation for the highest-priority NPCs. Additional eligible actors remain queued for later cadence. Rumor Mill, ART and Starting Date are excluded. Runs once; an interrupted initialization can resume from saved stages without resetting data.
                     </div>
                     <button class="menu_button nwst-btn" id="nwst-setting-batchScan" style="font-size:11px;padding:3px 9px">Run batch scan</button>
+                    <button class="menu_button nwst-btn" id="nwst-setting-resumeInitialization" style="font-size:11px;padding:3px 9px">Resume / retry initialization</button>
+                    <button class="menu_button nwst-btn" id="nwst-setting-discardInitialization" style="font-size:11px;padding:3px 9px">Discard recovery checkpoint</button>
                     <span id="nwst-batchScan-spinner" style="display:none;margin-left:8px;" class="nwst-spinner"></span>
                 </div>
             </div>
@@ -1623,7 +1632,7 @@ function specialDayFormHTML(sd, cfg, isDraft) {
                 ${isDraft
                     ? `<button type="button" class="menu_button nwst-btn nwst-sd-cancel" style="font-size:11px;padding:3px 10px">Cancel</button>`
                     : `<button type="button" class="menu_button nwst-btn nwst-sd-collapse" style="font-size:11px;padding:3px 10px">Collapse</button>
-                       <button type="button" class="menu_button nwst-btn nwst-sd-remove" style="font-size:11px;padding:3px 10px;margin-left:auto" title="Remove this special day">✗ Remove</button>`}
+                       <button type="button" class="menu_button nwst-btn nwst-sd-remove" style="font-size:11px;padding:3px 10px;margin-left:auto" title="Remove this special day">Remove</button>`}
             </div>
         </div>`;
 }
@@ -2366,6 +2375,7 @@ function renderMoonsList() {
                 cfg.moons[i].cycleDays = parseFloat(cycleInput.value) || 29.53;
                 if (i === 0) cfg.moonCycleDays = cfg.moons[i].cycleDays;
                 await saveMoonConfig(chatId, cfg);
+                await refreshMoonStripsAfterConfigChange();
             }
         };
         cb.addEventListener('change', updateMoon);
@@ -2566,7 +2576,8 @@ function populateConnectionProfileDropdowns() {
         { id: 'nwst-setting-dayAdvancementLLM', profileKey: 'dayAdvancementLLM' },
         { id: 'nwst-setting-narrativeConsistencyLLM', profileKey: 'narrativeConsistencyLLM' },
         { id: 'nwst-setting-secretsSidecarLLM', profileKey: 'secretsSidecarLLM' },
-        { id: 'nwst-setting-hiddenIntentionsLLM', profileKey: 'hiddenIntentionsLLM', allowPlanningInheritance: true }
+        { id: 'nwst-setting-hiddenIntentionsLLM', profileKey: 'hiddenIntentionsLLM', allowPlanningInheritance: true },
+        { id: 'nwst-setting-ambientRiskNarrationLLM', profileKey: 'ambientRiskNarrationLLM', allowPlanningInheritance: true }
     ];
 
     // Get connection profiles from ST's connection manager
@@ -2584,6 +2595,7 @@ function populateConnectionProfileDropdowns() {
     for (const dd of dropdowns) {
         const select = document.getElementById(dd.id);
         if (!select) continue;
+        if (dd.profileKey === 'ambientRiskNarrationLLM') { populateNarrationProfileSelect(select); continue; }
 
         // Clear and add default option
         select.innerHTML = dd.allowPlanningInheritance
@@ -2618,6 +2630,7 @@ function renderNoThinkRows() {
         narrativeConsistencyLLM: 'Narrative consistency',
         secretsSidecarLLM: 'Secrets sidecar',
         hiddenIntentionsLLM: 'Hidden intentions',
+        ambientRiskNarrationLLM: 'ART narration',
     };
     const conns = getConnectionProfiles() || {};
     const softMap = (getSetting('noThinkProfiles') && typeof getSetting('noThinkProfiles') === 'object') ? getSetting('noThinkProfiles') : {};
@@ -2626,7 +2639,7 @@ function renderNoThinkRows() {
     container.innerHTML = '';
     for (const roleKey of Object.keys(roleLabels)) {
         const configuredPid = conns[roleKey] || '';
-        const pid = (roleKey === 'hiddenIntentionsLLM' && configuredPid === '__planning__') ? (conns.planningLLM || '') : configuredPid;
+        const pid = ((roleKey === 'hiddenIntentionsLLM' && configuredPid === '__planning__') || (roleKey === 'ambientRiskNarrationLLM' && (!configuredPid || configuredPid === '__planning__'))) ? (conns.planningLLM || '') : configuredPid;
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;align-items:center;gap:14px;padding:5px 0;border-bottom:0.5px solid #2a2a2a';
         const label = pid ? roleLabels[roleKey] : `${roleLabels[roleKey]} <span style="color:#a66">(no profile)</span>`;
@@ -2800,7 +2813,8 @@ async function restoreContextProfileSnapshot(snapshotId) {
         // Build the entire restoration first and commit it once. Sequential
         // saves could leave half-restored state when any later write failed.
         const { getAllChatData, setAllChatData } = await import('../data/storage.js');
-        const restoreBundle = getAllChatData(chatId);
+        const originalBundle = getAllChatData(chatId);
+        const restoreBundle = {};
         if (payload.settingContextProfilesSnapshot) {
             restoreBundle.settingContextProfiles = cloneForContextSnapshot(payload.settingContextProfilesSnapshot);
         }
@@ -2809,7 +2823,7 @@ async function restoreContextProfileSnapshot(snapshotId) {
         }
 
         if (payload.environmentSnapshot || payload.conditionsSnapshot) {
-            const ws = cloneForContextSnapshot(restoreBundle.worldState || getWorldState(chatId));
+            const ws = cloneForContextSnapshot(originalBundle.worldState || getWorldState(chatId));
             if (payload.environmentSnapshot) {
                 ws.currentDay = {
                     ...ws.currentDay,
@@ -2830,7 +2844,7 @@ async function restoreContextProfileSnapshot(snapshotId) {
             restoreBundle.pendingEvents = cloneForContextSnapshot(payload.pendingEventsSnapshot);
         }
         if (!isActiveSettingsChat(chatId)) return;
-        await setAllChatData(chatId, restoreBundle);
+        await setAllChatData(chatId, restoreBundle, Object.fromEntries(Object.keys(restoreBundle).map(key => [key, originalBundle[key]])));
 
         renderSettingContextProfileUI();
         renderWeatherProfileUI();
@@ -3062,6 +3076,8 @@ function wireSettingsEvents() {
     wireSelect('nwst-setting-narrativeConsistencyLLM', (val) => { setConnectionProfile('narrativeConsistencyLLM', val); renderNoThinkRows(); });
     wireSelect('nwst-setting-secretsSidecarLLM', (val) => { setConnectionProfile('secretsSidecarLLM', val); renderNoThinkRows(); });
     wireSelect('nwst-setting-hiddenIntentionsLLM', (val) => { setConnectionProfile('hiddenIntentionsLLM', val); renderNoThinkRows(); });
+    wireSelect('nwst-setting-ambientRiskNarrationLLM', (val) => { setConnectionProfile('ambientRiskNarrationLLM', val); syncNarrationProfileSelects(); });
+    document.getElementById('nwst-setting-ambientRiskNarrationLLM')?.addEventListener('nwst-art-profile-sync', renderNoThinkRows);
 
     // ── Scan frequency ───────────────────────────────────────────
     wireInput('nwst-setting-scanMinimumMessages', (val) => {
@@ -3110,7 +3126,7 @@ function wireSettingsEvents() {
     if (hiGenerateNow) hiGenerateNow.addEventListener('click', async () => {
         hiGenerateNow.disabled = true; const original = hiGenerateNow.textContent; hiGenerateNow.textContent = '⏳ Generating...';
         try {
-            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.3.92');
             await runHiddenIntentionsGenerate({ trigger: 'manual_generate', expectedChatId: getChatId(), force: true });
         } finally {
             hiGenerateNow.disabled = false; hiGenerateNow.textContent = original;
@@ -3120,7 +3136,7 @@ function wireSettingsEvents() {
     if (hiReconcileNow) hiReconcileNow.addEventListener('click', async () => {
         hiReconcileNow.disabled = true; const original = hiReconcileNow.textContent; hiReconcileNow.textContent = '⏳ Reconciling...';
         try {
-            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.3.92');
             await runHiddenIntentionsReconcile({ trigger: 'manual_reconcile', expectedChatId: getChatId(), force: true });
         } finally {
             hiReconcileNow.disabled = false; hiReconcileNow.textContent = original;
@@ -3128,7 +3144,7 @@ function wireSettingsEvents() {
     });
     const hiReport = document.getElementById('nwst-hi-debug-report');
     if (hiReport) hiReport.addEventListener('click', async () => {
-        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
         const ctx = SillyTavern.getContext();
         await ctx.callGenericPopup(`<pre style="white-space:pre-wrap;text-align:left">${escapeHtmlLocal(getHiddenIntentionsDebugReport(getChatId()))}</pre>`, ctx.POPUP_TYPE.TEXT, '', { okButton: 'Close', cancelButton: false, wide: true });
     });
@@ -3823,7 +3839,7 @@ function wireSettingsEvents() {
             const dmy = getSetting('dateFormatDMY') === true;
             const cfgForParse = getCalendarConfig(chatId);
             const parsed = cfgForParse.enabled
-                ? (parseDisplayDate(text, cfgForParse) || parseUserDate(text, dmy, cfgForParse))
+                ? (parseDisplayDate(text, cfgForParse, dmy) || parseUserDate(text, dmy, cfgForParse))
                 : parseUserDate(text, dmy);
             if (!parsed) {
                 nwstToast(cfgForParse.enabled
@@ -3901,6 +3917,7 @@ function wireSettingsEvents() {
             // Season Configuration stranded at Day 0 until warmup ran.
             const anchorDayCount = dayOfYearFor(parsed, cfg);
             const anchor = { ...parsed, anchorDayCount, source: 'user', locked: true };
+            if(tracking)await preflightElapsedStoryRebase(chatId,elapsedForRebase);
             await saveStartDate(chatId, anchor);
 
             if (tracking) {
@@ -4241,6 +4258,30 @@ function wireSettingsEvents() {
         });
     }
 
+    const resumeInitializationBtn = document.getElementById('nwst-setting-resumeInitialization');
+    resumeInitializationBtn?.addEventListener('click',async()=>{
+        const chatId=getChatId();
+        const record=getChatData(chatId,'initializationRecovery');
+        if(!record){nwstToast('No interrupted initialization.','info');return;}
+        if(record.status==='complete'){
+            const {retryDeferredInitialization}=await import('../llm/batchScan.js?v=1.3.92');
+            await retryDeferredInitialization();return;
+        }
+        if(record.mode==='batch')await runBatchScan();
+        else if(record.mode==='initial'){
+            const {resumeInitialScan}=await import('../llm/scanner.js?v=1.3.92');
+            await resumeInitialScan();
+        }else nwstToast('Initialization recovery record is invalid. Export a backup and review before resetting.','warning');
+    });
+
+    document.getElementById('nwst-setting-discardInitialization')?.addEventListener('click',async()=>{
+        const record=getChatData(getChatId(),'initializationRecovery');
+        if(!record||record.status==='complete'){nwstToast('No interrupted checkpoint to discard.','info');return;}
+        if(!window.confirm('Discard the interrupted initialization checkpoint? All saved world records will be retained. A new automatic warmup will start from the current message.'))return;
+        const {abandonInitializationCheckpoint}=await import('../llm/scanner.js?v=1.3.92');
+        if(!await abandonInitializationCheckpoint())nwstToast('Checkpoint could not be discarded. Reopen the chat if a save is uncertain.','warning');
+    });
+
     // ── Import / Export All ──────────────────────────────────────
     const runPostImportMigrations = async (chatId) => {
         // Import can restore data produced by several older NWST schemas. Run
@@ -4256,7 +4297,7 @@ function wireSettingsEvents() {
         await reconcileEventTiers(chatId);
         const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js');
         await repairSecretKnowledgeIntegrity(chatId);
-        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.3.92');
         await purgeUserCharacterIntentions(chatId);
     };
 
@@ -4264,7 +4305,7 @@ function wireSettingsEvents() {
         // Global settings are live runtime controls, not just serialized data.
         // Rebind the scanner from the imported per-chat checkpoint and make the
         // header/prompt injection reflect imported enabled/pause settings now.
-        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.3.88');
+        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.3.92');
         stopScanner();
         if (getSetting('enabled')) {
             if (getSetting('scanPaused')) {
@@ -4357,7 +4398,7 @@ function wireSettingsEvents() {
             // continuing an in-memory cadence from the data that was just erased.
             let scannerModule = null;
             try {
-                scannerModule = await import('../llm/scanner.js?v=1.3.88');
+                scannerModule = await import('../llm/scanner.js?v=1.3.92');
                 scannerModule.stopScanner();
             } catch (error) {
                 console.warn('[NWST Settings] Could not stop scanner before Clear All:', error);
@@ -4490,7 +4531,7 @@ function wireSettingsEvents() {
                 stillRunningMessage: 'Hidden Intentions debug backfill is still running. The LLM is still working; the backfill is just taking a while.',
             });
             try {
-                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
                 await runHiddenIntentionsBackfill({ expectedChatId: chatId, force: true });
                 dlog(`[NWST HiddenIntentions Debug Backfill]
 ${getHiddenIntentionsDebugReport(chatId)}`);
@@ -4514,7 +4555,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             try {
-                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.3.92');
                 const requested = await requestHiddenIntentionsBackfillPause(chatId);
                 if (!requested) nwstToast('No Hidden Intentions backfill is currently running.', 'info');
             } catch (e) {
@@ -4530,7 +4571,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js');
+            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js?v=1.3.92');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before repairing its stored state.', 'warning');
@@ -4560,7 +4601,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js');
+            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js?v=1.3.92');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before restoring a repair backup.', 'warning');
@@ -4592,7 +4633,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const {
                 getHiddenIntentions, getHiddenIntentionsState,
                 clearHiddenIntentions
-            } = await import('../data/hiddenIntentions.js');
+            } = await import('../data/hiddenIntentions.js?v=1.3.92');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('A Hidden Intentions operation is still running. Let it finish or pause before clearing so a late result cannot restore deleted records.', 'warning');
@@ -4672,7 +4713,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
                 stillRunningMessage: 'Hidden Intentions debug reconciliation is still running. The LLM is still working; the reconciliation is just taking a while.',
             });
             try {
-                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
                 await markHiddenIntentionsDirty(chatId, [], 'Manual Debug reconciliation requested.', { worldDirty: true });
                 const result = await runHiddenIntentionsReconcile({ trigger: 'debug_reconcile', expectedChatId: chatId, force: true, broad: true });
                 if (result?.ran) {
@@ -4693,6 +4734,29 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             }
         });
     }
+
+    const debugReconcileEventTiers = document.getElementById('nwst-debug-reconcile-event-tiers');
+    if (debugReconcileEventTiers) {
+        debugReconcileEventTiers.addEventListener('click', async (event) => {
+            event.preventDefault(); event.stopPropagation();
+            const chatId = getChatId();
+            if (!chatId) { nwstToast('No active chat.', 'error'); return; }
+            debugReconcileEventTiers.disabled = true;
+            try {
+                const { reconcileEventTiers } = await import('../data/events.js');
+                const result = await reconcileEventTiers(chatId);
+                if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events');
+                const detail = `${result.retiered} moved, ${result.missed} marked missed${result.reordered ? ', chronological order repaired' : ''}`;
+                nwstToast(result.changed ? `Event tiers reconciled: ${detail}.` : 'Event tiers and chronological order are already correct.', result.changed ? 'success' : 'info');
+            } catch (e) {
+                console.error('[NWST Settings] Event tier reconciliation failed:', e);
+                nwstToast('Event tier reconciliation failed. Check F12.', 'error');
+            } finally {
+                debugReconcileEventTiers.disabled = false;
+            }
+        });
+    }
+
 
     const clearContextSnapshotsBtn = document.getElementById('nwst-debug-clear-context-snapshots');
     if (clearContextSnapshotsBtn) {
@@ -4792,7 +4856,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanCommunities.textContent = '⏳ Scanning...';
             debugScanCommunities.disabled = true;
             try {
-                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.3.88');
+                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.3.92');
                 const chatId = getChatId();
                 const ctx = SillyTavern.getContext();
                 const messages = (ctx.chat || []).filter(m => !(m.is_system && m.extra?.hidden) && m.extra?.display !== 'none');
@@ -4814,8 +4878,8 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanWorldState.textContent = '⏳ Scanning...';
             debugScanWorldState.disabled = true;
             try {
-                const { runScan } = await import('../llm/scanner.js?v=1.3.88');
-                await runScan();
+                const { runScan } = await import('../llm/scanner.js?v=1.3.92');
+                if(await runScan()!==true){nwstToast('World state scan did not complete. Review the scanner status.','warning');return;}
                 nwstToast('World state scan complete.', 'success');
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'world', 'notebook');
             } catch (err) {

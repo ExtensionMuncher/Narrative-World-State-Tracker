@@ -221,7 +221,7 @@ export async function materializeSpecialDays(chatId) {
     const dayCount = (currentDay && typeof currentDay.dayCount === 'number') ? currentDay.dayCount : null;
     if (dayCount === null) return 0;
 
-    const parsedCurrentDate = parseCurrentCalendarDate(currentDay?.dateDisplay || '', currentDay?.dateSub || '', cfg, false);
+    const parsedCurrentDate = parseCurrentCalendarDate(currentDay?.dateDisplay || '', currentDay?.dateSub || '', cfg);
     const currentYear = parsedCurrentDate?.year
         ?? extractYearFromText(currentDay?.dateSub || '')
         ?? extractYearFromText(currentDay?.dateDisplay || '')

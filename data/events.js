@@ -38,7 +38,7 @@ import { getCurrentDay, getCalendarConfig } from './worldState.js';
 import { extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, parseCurrentCalendarDate, monthLengthsFor, weekdayIndexFromDisplay } from '../lib/calendarMath.js';
 import { getNotebook } from './notebook.js';
 import { dlog } from "../lib/debug.js";
-import { getChatId } from '../utils.js?v=1.3.88';
+import { getChatId } from '../utils.js?v=1.3.92';
 
 export const PERSISTENT_EVENT_TIER = 'persistent';
 export const MAX_ACTIVE_PERSISTENT_EVENTS = 3;
@@ -117,7 +117,7 @@ function getTimingContext(chatId) {
         const cfg = getCalendarConfig(chatId);
         const currentDayCount = Number.isInteger(day?.dayCount) && day.dayCount > 0 ? day.dayCount : 1;
         const currentElapsed = Number.isInteger(day?.elapsedStoryDays) && day.elapsedStoryDays >= 0 ? day.elapsedStoryDays : 0;
-        const parsedDate = parseCurrentCalendarDate(day?.dateDisplay || '', day?.dateSub || '', cfg, false);
+        const parsedDate = parseCurrentCalendarDate(day?.dateDisplay || '', day?.dateSub || '', cfg);
         const year = parsedDate?.year ?? extractYearFromText(day?.dateSub || '') ?? extractYearFromText(day?.dateDisplay || '') ?? 1;
         const currentDate = parsedDate || dateFromDayCount(currentDayCount, year, cfg);
         const weekLength = Array.isArray(cfg?.weekDays) && cfg.weekDays.length > 0 ? cfg.weekDays.length : 7;
@@ -174,7 +174,7 @@ export function getStructuralTierForScheduledDate(chatId, scheduledDate) {
 export async function notifyHiddenIntentionsOfEventChange(chatId, event, reason, options = {}) {
     try {
         const actors = Array.isArray(event?.participants) ? [...event.participants] : [];
-        const { getHiddenIntention, updateHiddenIntention } = await import('./hiddenIntentions.js');
+        const { getHiddenIntention, updateHiddenIntention } = await import('./hiddenIntentions.js?v=1.3.92');
         for (const intentionId of (event?.sourceIntentionIds || [])) {
             const intention = getHiddenIntention(chatId, intentionId);
             if (!intention) continue;
@@ -184,7 +184,7 @@ export async function notifyHiddenIntentionsOfEventChange(chatId, event, reason,
                 : Array.from(new Set([...(intention.relatedEventIds || []), event.id])).filter(Boolean);
             await updateHiddenIntention(chatId, intention.id, { relatedEventIds: related });
         }
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.88');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
         await markHiddenIntentionsDirty(chatId, actors, reason, { worldDirty: event?.isNPC !== true });
     } catch (e) {
         dlog('[NWST Events] Hidden Intentions event notice skipped:', e);
@@ -207,8 +207,8 @@ export function getAllEvents(chatId) {
  * @param {string} chatId
  * @param {object[]} events - Complete events array
  */
-export async function saveAllEvents(chatId, events) {
-    await setChatData(chatId, 'events', events);
+export async function saveAllEvents(chatId, events, validate = null) {
+    await setChatData(chatId, 'events', events, validate);
 }
 
 /**
@@ -310,6 +310,19 @@ export function getEventById(chatId, eventId) {
  * @param {object} eventData - Event fields (id and timestamp auto-generated if not provided)
  * @returns {object} The newly created event
  */
+// Optional local provenance for a proposed reaction to circulating talk.
+// It is not evidence that the allegation or the event has happened.
+function normalizeEventRumorProvenance(eventData){
+    const ids=new Set(Array.isArray(eventData.sourceRumorIds)?eventData.sourceRumorIds:[]);
+    const variants=[], seen=new Set();
+    for(const v of Array.isArray(eventData.sourceRumorVariants)?eventData.sourceRumorVariants:[]){
+        if(typeof v?.rumorId!=='string'||!v.rumorId||!ids.has(v.rumorId)||seen.has(v.rumorId)||!/^[a-f0-9]{64}$/.test(v.claimHash))continue;
+        variants.push({rumorId:v.rumorId,claimHash:v.claimHash});seen.add(v.rumorId);
+        if(variants.length===3)break;
+    }
+    return variants.length?{sourceRumorIds:[...seen],sourceRumorVariants:variants}:{};
+}
+
 export function buildEventRecord(chatId, eventData) {
     // Stamp the story day the event enters its tier — the day-advance review
     // uses this to age undated events ("in this tier for N story days").
@@ -322,9 +335,11 @@ export function buildEventRecord(chatId, eventData) {
     } catch (e) { /* non-fatal */ }
     const _requestedTier = eventData.tier || 'undetermined';
     const _persistent = _requestedTier === PERSISTENT_EVENT_TIER;
-    const _scheduleWindow = _persistent
+    const _evidenceWindow = eventData.isNPC && eventData.npcOrigin==='detected' && eventData.detectedTimingResolved===true && Number.isSafeInteger(eventData.scheduledElapsedStart) && Number.isSafeInteger(eventData.scheduledElapsedEnd) && eventData.scheduledElapsedEnd>=eventData.scheduledElapsedStart ? {start:eventData.scheduledElapsedStart,end:eventData.scheduledElapsedEnd} : null;
+    const _authorityBound = eventData.isNPC && eventData.npcOrigin==='detected' && eventData.detectedAuthorityVersion===1;
+    const _scheduleWindow = _persistent || (_authorityBound&&!_evidenceWindow)
         ? { start: null, end: null }
-        : computeScheduledElapsedWindow(chatId, eventData.scheduledDate || null);
+        : (_evidenceWindow || computeScheduledElapsedWindow(chatId, eventData.scheduledDate || null));
     const _scheduledTier = _persistent ? null : classifyScheduledEventTier(chatId, _scheduleWindow.start, _scheduleWindow.end);
     const _participants = normalizeParticipantArray(eventData.participants);
     const _resolutionCondition = _persistent ? normalizeResolutionCondition(eventData.resolutionCondition) : null;
@@ -332,21 +347,22 @@ export function buildEventRecord(chatId, eventData) {
         id: eventData.id || generateEventId(),
         title: eventData.title || '',
         description: eventData.description || '',
-        tier: _persistent ? PERSISTENT_EVENT_TIER : ((_scheduledTier && _scheduledTier !== 'missed') ? _scheduledTier : _requestedTier),
-        status: eventData.status || 'pending',
+        tier: _persistent ? PERSISTENT_EVENT_TIER : ((_authorityBound&&!_evidenceWindow) ? 'undetermined' : ((_scheduledTier && _scheduledTier !== 'missed') ? _scheduledTier : _requestedTier)),
+        status: _evidenceWindow && _scheduledTier==='missed' ? 'missed' : (eventData.status || 'pending'),
         isNPC: coerceEventBoolean(eventData.isNPC),
         npcOrigin: eventData.isNPC ? (eventData.npcOrigin || 'detected') : null,
         origin: eventData.origin || 'detected',
         timestamp: eventData.timestamp || Date.now(),
-        scheduledDate: _persistent ? null : (eventData.scheduledDate || null),
-        scheduledElapsedStart: _persistent ? null : ((typeof eventData.scheduledElapsedStart === 'number') ? eventData.scheduledElapsedStart : _scheduleWindow.start),
-        scheduledElapsedEnd: _persistent ? null : ((typeof eventData.scheduledElapsedEnd === 'number') ? eventData.scheduledElapsedEnd : _scheduleWindow.end),
-        resolveDay: null, // Legacy compatibility field
-        resolveElapsedDay: null,
+        scheduledDate: _persistent || (_authorityBound&&!_evidenceWindow) ? null : (eventData.scheduledDate || null),
+        scheduledElapsedStart: _persistent || (_authorityBound&&!_evidenceWindow) ? null : ((typeof eventData.scheduledElapsedStart === 'number') ? eventData.scheduledElapsedStart : _scheduleWindow.start),
+        scheduledElapsedEnd: _persistent || (_authorityBound&&!_evidenceWindow) ? null : ((typeof eventData.scheduledElapsedEnd === 'number') ? eventData.scheduledElapsedEnd : _scheduleWindow.end),
+        resolveDay: _evidenceWindow && _scheduledTier==='missed' ? _createdDayCount : null, // Legacy compatibility field
+        resolveElapsedDay: _evidenceWindow && _scheduledTier==='missed' ? _createdElapsedDay : null,
         participants: _participants,
         promotedSecretId: eventData.promotedSecretId || null,
         knowledgeSummary: eventData.knowledgeSummary || null,
         sourceIntentionIds: Array.isArray(eventData.sourceIntentionIds) ? eventData.sourceIntentionIds.filter(Boolean) : [],
+        ...normalizeEventRumorProvenance(eventData),
         resolutionCondition: _resolutionCondition,
         persistentResolutionFlag: eventData.persistentResolutionFlag || null,
         tierSetDay: (typeof eventData.tierSetDay === 'number') ? eventData.tierSetDay : _createdDayCount, // legacy compatibility
@@ -361,7 +377,7 @@ export function buildEventRecord(chatId, eventData) {
     return newEvent;
 }
 
-export async function addEvent(chatId, eventData) {
+export async function addEvent(chatId, eventData, validate = null) {
     const newEvent = buildEventRecord(chatId, eventData);
     await mutateChatData(chatId, 'events', events => {
         if (isPersistentEvent(newEvent)) {
@@ -377,7 +393,7 @@ export async function addEvent(chatId, eventData) {
         }
         events.push(newEvent);
         return events;
-    });
+    }, validate);
     await notifyHiddenIntentionsOfEventChange(chatId, newEvent, 'An event was added or approved.');
     return newEvent;
 }
@@ -389,7 +405,7 @@ export async function addEvent(chatId, eventData) {
  * @param {object} updates - Partial event fields to update
  * @returns {object|null} The updated event, or null if not found
  */
-export async function updateEvent(chatId, eventId, updates) {
+export async function updateEvent(chatId, eventId, updates, validate = null) {
     let found = false;
     let scheduleChangedForReconcile = false;
     await mutateChatData(chatId, 'events', events => {
@@ -484,7 +500,7 @@ export async function updateEvent(chatId, eventId, updates) {
         events[index] = { ...previous, ...updates };
         scheduleChangedForReconcile = scheduleChanged && !explicitTierChange;
         return events;
-    });
+    }, validate);
     if (!found) return null;
     // A schedule edit takes effect across the whole ledger immediately. Manual
     // tier-only edits remain deliberate and are not overwritten until the next
@@ -531,7 +547,7 @@ export async function deleteEvent(chatId, eventId) {
  * @param {string} newStatus - 'pending' | 'inprogress' | 'resolved' | 'missed'
  * @returns {object|null} The updated event
  */
-export async function setEventStatus(chatId, eventId, newStatus) {
+export async function setEventStatus(chatId, eventId, newStatus, validate = null) {
     const validStatuses = ['pending', 'inprogress', 'resolved', 'missed'];
     if (!validStatuses.includes(newStatus)) {
         console.error(`[NWST Events] Invalid status: ${newStatus}`);
@@ -554,7 +570,7 @@ export async function setEventStatus(chatId, eventId, newStatus) {
     }
 
     // Update the event status
-    const updated = await updateEvent(chatId, eventId, { status: newStatus, resolveDay, resolveElapsedDay });
+    const updated = await updateEvent(chatId, eventId, { status: newStatus, resolveDay, resolveElapsedDay }, validate);
     if (!updated) return null;
 
     // NOTE: Promotion to secret is intentionally NOT automatic here. Concluded
