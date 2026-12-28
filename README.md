@@ -39,8 +39,9 @@ It runs quietly in the background on a configurable message cadence, updating as
 - **Saved Setting Context profiles (per chat).** Keep multiple foundational world/arc contexts and switch them manually. A profile switch never rewrites stored state automatically: NWST offers an optional, granular refresh for the Current Day environment/7-day forecast, World Conditions, and active LLM-generated world events. Notebook, Secrets, Communities, NPC events, detected/story-grounded events, Special Days, calendar/date state, and resolved event history are preserved. The same refresh dialog can be opened later from **Refresh Setting State…**, which is useful when the Weather Profile also needs to be switched first. Legacy single-context chats migrate transparently into a Default Setting profile.
 - **Saved Weather Profiles (per chat).** Climate, terrain, local characteristics, frequency, overrides, active severe-weather state, and recent history are stored per region/profile and selected manually. Setting Context and Weather Profile remain intentionally independent; changing Setting Context only reminds you to review the Weather Profile.
 - **Context/Profile snapshot history.** Manual Setting Context and Weather Profile changes get their own labeled undo snapshots in Debug, completely separate from Previous Day/day-boundary rewind history. Profile switches save lightweight pre-change profile state; an approved Setting Context regeneration saves a richer pre-refresh snapshot containing only the environment/forecast, World Conditions, and/or generated-event state selected for regeneration. Restore, delete, and clear controls are available without affecting chronological story snapshots.
-- **Experimental Severe Weather generator.** On legitimate story-day advancement, deterministic RNG first decides whether a severe system forms, then weights eligible systems by current season + active profile climate/terrain/characteristics + **Regional Hazards**. The v1 pool includes Severe Thunderstorms, Torrential Rain, Prolonged Heavy Rain, Windstorms, Tropical Cyclones/Typhoons, Heavy Snow, Blizzards, Snow Squalls, Ice Storms/Freezing Rain, Cold Waves, Heat Waves, Dust/Sandstorms, and Dense/Hazardous Fog. Incompatible systems are strongly suppressed or impossible, while transitional-season events remain possible where appropriate.
-- **Regional Hazards** add per-event local likelihood modifiers (Very Low, Low, Neutral, Elevated, High) on top of ordinary climate weighting. They can be edited manually, analyzed for the active Weather Profile, or backfilled across existing profiles without replacing overrides/history.
+- **Severe Weather Version 2.** On legitimate story-day advancement, deterministic RNG first decides whether a severe system forms, then weights eligible systems by current season + active profile climate/terrain/characteristics + **Regional Hazards**. The atmospheric pool includes Severe Thunderstorms, Torrential Rain, Prolonged Heavy Rain, Windstorms, Tropical Cyclones/Typhoons, Heavy Snow, Blizzards, Snow Squalls, Ice Storms/Freezing Rain, Cold Waves, Heat Waves, Dust/Sandstorms, and Dense/Hazardous Fog. Incompatible systems are strongly suppressed or impossible, while transitional-season events remain possible where appropriate.
+- **Regional Hazards** now cover atmospheric, geological, and environmental hazards. Local assessments determine eligible risks and can be edited manually or updated for the active Weather Profile. Geological and environmental formation have independent controls, and eligible incidents can produce secondary hazards through parent/child cascades. Forecasts describe supported weather signals rather than predicting future earthquakes.
+- **Upgrading an existing Weather Profile:** use **"Backfill Regional Hazards"** at the bottom of the Debug button list to reconcile missing or outdated assessments while retaining valid assessments and manual locks. A one-time notification explains the update.
 - Severe systems store **severity, start timing, active duration, recovery/aftermath, and derived hazards**. Major systems can be scheduled several days ahead so the forecast LLM foreshadows their arrival; short events can begin morning/afternoon/evening/overnight. The forecast LLM receives the result as a hard constraint — it describes the weather but does not choose or reroll it.
 - **Profile-specific Weather Overrides** can deliberately force an event and bypass season/climate restrictions, including custom supernatural weather. Recent severe weather applies a short cooldown so the RNG does not repeatedly chain disasters without reason.
 - Climate-aware generation — Setting Context plus the active Weather Profile ground ordinary weather so the forecast stays appropriate to real, historical, fantasy, or abstract worlds.
@@ -115,6 +116,27 @@ The extension detects recurring character clusters and generates community summa
 
 Community maintenance now emphasizes durable collective structure, hierarchy, loyalties, fractures, and shared pressures instead of scene recap. Membership updates preserve absent members unless the story actually establishes a change, and alias-aware merging reduces duplicate communities/characters.
 
+### 🗣 Rumor Mill
+An optional, per-chat system for circulating information, speculation, and misinformation in the world. Rumors can exist independently of a named community; they may be setting-wide, associated with a demographic or social cohort, linked to communities, or standalone.
+
+- Generates rumors from eligible stored Setting Context, world conditions, community summaries, Notebook information, observed events, and approved observable Ambient Risk Tracker evidence — not directly from raw chat history.
+- **Heat** measures how widely or actively a rumor circulates; **Credibility** measures how believable it is. They are independent of each other and of the rumor's truth status (unknown, partial, accurate, false, or debunked).
+- Rumors can spread, change, cool down, become dormant, or be archived. Generate manually, seed through Batch Scan, or allow automatic maintenance after story-day advancement and Time Skip.
+- Separate controls let eligible rumors influence **Events** and **Hidden Intentions** without requiring direct prompt injection. Direct injection is off by default and, when enabled, is limited to eligible setting-wide background talk. Rumors are never treated as established facts or proof a character knows something.
+- Secrets are protected by default: explicit, setting-specific permission is required before an approved sanitized hint can be used. **Generate Interpretation** can draft a hint using its own selected connection (never the Planner); review and approve the draft before it becomes eligible.
+- Manage, filter, edit, suppress, or archive rumors from the World State tab. Rumor records belong to their Setting Context profile.
+
+### 🎲 Ambient Risk Tracker (ART)
+An optional, per-chat system that simulates incidental adverse events and background pressures independently of the active narrative. ART evaluates risk on story-day advancement using deterministic RNG and the configured risk profile, rather than asking an LLM to decide what happens in the current scene.
+
+- Built-in Modern / Slice of Life, Fantasy, Urban Fantasy, and Science Fiction presets; create setting-specific AI-generated risk profiles or customize categories and event variants.
+- Configure overall occurrence chance, category weights, eligible scopes, severity, exclusions, and temporary risk fluctuations. Incidents may involve unnamed background individuals, named NPCs, player proximity, or organizations when eligible.
+- Character Library risk permissions and individual susceptibility affect eligibility; irreversible outcomes for named characters require approval. Background casualties are separately configurable.
+- Persistent threat templates can establish longer-lived background pressures after qualifying incidents, with self-limiting or resolution-dependent lifecycles.
+- Optional LLM narration can frame incidents using a dedicated connection override or the Planning profile. It does not decide the RNG result. Narrator-only prompt context distinguishes opportunities from confirmed outcomes and never assumes character awareness or forces relocation, success, or harm.
+- Observable incidents can supply sanitized evidence to Rumor Mill. Automatic observability assessments are editable through persistent manual overrides.
+- View active incidents, pending decisions, persistent threats, and history in the World State tab. ART is off by default; disabling it retains saved records and protections.
+
 ### 🔍 Narrative Consistency Monitoring
 A dedicated lightweight LLM profile monitors secrets on the same cadence as the message scanner. It checks whether any character acted on knowledge they shouldn't have, whether reveal conditions have been met, and whether anything feels inconsistent with established facts. Flags are written to a **Consistency Flags** field in the notebook for your review — the LLM flags, you decide.
 
@@ -136,7 +158,7 @@ Install mid-campaign? Run the batch scan. The extension reads your full chat his
 
 ## How It Works
 
-NWST supports **five LLM connection roles**, each suited to a different kind of task:
+NWST supports **five core LLM connection roles**, each suited to a different kind of task:
 
 | Profile | Job | Recommended Tier |
 |---|---|---|
@@ -145,6 +167,8 @@ NWST supports **five LLM connection roles**, each suited to a different kind of 
 | **Narrative Consistency LLM** | Secrets knowledge reconciliation, reveal tracking, and consistency checks | Capable mid-size or local model |
 | **Secrets Sidecar LLM** | Lightweight scene presence and pressure analysis used for secret relevance scoring | Small, fast local or hosted model |
 | **Hidden Intentions LLM** | Grounded NPC-agency generation plus separate lifecycle reconciliation | EQ-capable model; may inherit the Planning profile |
+
+Optional task-specific connections are also available for ART narration (Planning inheritance supported) and Rumor Mill secret interpretation (explicit connection; never routed through Planning).
 
 All profiles use **connection profiles you have already set up in SillyTavern**. No separate API keys required.
 
@@ -158,6 +182,10 @@ The following is injected into your main prompt on every message:
 - Active upcoming events (pending and in-progress only)
 - Active world conditions (enabled conditions only)
 - Active secret blocks (selectively, when relevant characters are present)
+
+When enabled and eligible, Rumor Mill can inject a small selection of unverified setting-wide rumors, while ART can deliver narrator-only incident opportunities and active risk context. Each has its own controls and eligibility rules.
+
+**Output Density is temporarily disabled and fixed to Combined** while its revamp is underway.
 
 The following is **never** injected directly:
 - Ordinary Notebook fields
@@ -200,7 +228,7 @@ Five tabs:
 
 - **Home** — current day journal view, day navigation, time skip, 7-day forecast, moon phases, upcoming events digest
 - **Events** — full event horizon management across all four tiers
-- **World State** — condition tracks with visibility toggles, community summaries
+- **World State** — condition tracks with visibility toggles, community summaries, Rumor Mill, Ambient Risk Tracker
 - **Notebook** — accordion sections for core notes, mystery & continuity, Hidden Intentions, and secrets
 - **Settings** — connection profiles, scan frequency, setting context, injection placement, planner prompt, batch scan, import/export
 
@@ -236,7 +264,9 @@ Built to use SillyTavern's native structures throughout — prompt injection API
 - [ ] Multi-Cultural Support
 - [ ] UI Clean Up
 - [ ] UI Translation Settings (at some point in Beta)
-- [ ] Severe Weather V2 Update
+- [x] Severe Weather V2 Update
+- [ ] Output Density/Token Budgeter Revamp
+- [ ] Diagnostics Logging
 
 ---
 
