@@ -1,4 +1,4 @@
-import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} from '../llm/initializationRecovery.js';
+import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} from '../llm/initializationRecovery.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Storage Layer — data/storage.js
@@ -43,18 +43,20 @@ import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} 
 //   chatMetadata["nwst:weatherProfiles"]              (per-chat severe-weather regions/state)
 //   chatMetadata["nwst:snapshots"]                  (day/rewind history)
 //   chatMetadata["nwst:contextSnapshots"]           (manual profile/context undo history)
-import { ART_KEYS, decodeRiskBundle, encodeRiskBundle, validateRiskSnapshots, mergeRiskImport, rebaseRisk, rewindRisk, elapsed } from './ambientRiskTimeline.js';
-import { reservePotentialExposure } from './rumorExposure.js';
-import { reconcileSecretGrants } from './rumorProjection.js';
-import { defaultRumorMill, defaultRumorControls, normalizeRumorMill, normalizeRumorControls } from './rumorSchema.js';
+import { packWeatherSnapshots, unpackWeatherSnapshots, hasPackedWeatherSnapshots, projectWeatherSnapshotRows, readWeatherSnapshotRow } from './weatherSnapshotCodec.js?v=1.4.6';
+import {packContextSnapshots,unpackContextSnapshots,hasPackedContextSnapshots,projectContextSnapshotHeaders,readContextSnapshotRow} from './contextSnapshotCodec.js?v=1.4.6';
+import { ART_KEYS, decodeRiskBundle, encodeRiskBundle, validateRiskSnapshots, mergeRiskImport, rebaseRisk, rewindRisk, elapsed } from './ambientRiskTimeline.js?v=1.4.6';
+import { reservePotentialExposure } from './rumorExposure.js?v=1.4.6';
+import { reconcileSecretGrants } from './rumorProjection.js?v=1.4.6';
+import { defaultRumorMill, defaultRumorControls, normalizeRumorMill, normalizeRumorControls } from './rumorSchema.js?v=1.4.6';
 import { CHARACTER_KEYS, CHARACTER_STATE, CHARACTER_CONTROLS, IDENTITY_SOURCE_KEYS, decodeCharacterBundle,
-    encodeCharacterBundle, seedLegacyCharacterBundle, rewindCharacterBundle, validateCharacterSnapshots } from './characterLibraryPersistence.js';
-import { projectLegacyIdentitySources } from './characterLibraryPersistence.js';
-import { communityMetadata, upgradeCommunityMembership, maintainCommunityIdentities, projectRiskCommunities } from './communityMembership.js';
-import { defaultCharacterLibraryState, defaultCharacterLibraryControls, invalid, nameKey } from './characterLibrarySchema.js';
-import { dlog } from "../lib/debug.js";
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
-import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.3.92';
+    encodeCharacterBundle, seedLegacyCharacterBundle, rewindCharacterBundle, validateCharacterSnapshots } from './characterLibraryPersistence.js?v=1.4.6';
+import { projectLegacyIdentitySources } from './characterLibraryPersistence.js?v=1.4.6';
+import { communityMetadata, upgradeCommunityMembership, maintainCommunityIdentities, projectRiskCommunities } from './communityMembership.js?v=1.4.6';
+import { defaultCharacterLibraryState, defaultCharacterLibraryControls, invalid, nameKey } from './characterLibrarySchema.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.6';
 //   chatMetadata["nwst:seasonConfig"]
 //   chatMetadata["nwst:calendarConfig"]
 //
@@ -355,6 +357,13 @@ const uncertainCharacterLibrary = new WeakSet();
 const pendingCharacterWrites=new Map();
 const characterPhysicalKey=scope=>scope?JSON.stringify([scope.ownerType,scope.ownerId,scope.chatId]):null;
 const uncertainRisk=new WeakSet();
+const uncertainWeather=new WeakSet();
+const pendingWeatherWrites=new Map();
+function weatherUncertain(meta, scope) {
+    const owner=pendingWeatherWrites.get(characterPhysicalKey(scope));
+    if(owner&&owner!==meta)uncertainWeather.add(meta);
+    if(uncertainWeather.has(meta))throw new MetadataPersistenceUncertainError("Weather save status is uncertain. Reopen the chat before retrying.");
+}
 const pendingRiskWrites=new Map();
 const riskMetaKeys=new Set(ART_KEYS.map(k=>'nwst:'+k));
 // Prompt-only fence; does not change the native transaction or reader contract.
@@ -741,7 +750,7 @@ async function persistMeta(expectedScope, expectations = [], validate = null) {
         ? getChatMeta(expectedScope.chatId,'stage rumor authorization',expectedScope) : null;
     // Whole-chat native save carries all metadata. Fence the affected loaded
     // conversation after ambiguous ART writes, rather than overwrite a possible commit.
-    if(meta)riskUncertain(meta);
+    if(meta){riskUncertain(meta);weatherUncertain(meta,expectedScope);}
     const riskPair=expectations.filter(e=>riskMetaKeys.has(e.key));
     const riskWrite=!!meta&&(riskPair.length>0||ART_KEYS.some(k=>meta[metaKey(k)]!=null)&&expectations.some(e=>e.key===metaKey('snapshots')||e.key===metaKey('worldState')));
     if(riskPair.length){
@@ -760,7 +769,7 @@ async function persistMeta(expectedScope, expectations = [], validate = null) {
             if(!worldChange.present)throw Error('Cannot delete world state with ART initialized.');
             if(elapsed(proposedWorld)!==elapsed(meta[metaKey('worldState')]??DEFAULTS.worldState)){
                 const active=getActiveStoryOperation(expectedScope.chatId);
-                const snapshots=meta[metaKey('snapshots')]??{};
+                const snapshots=projectWeatherSnapshotRows(meta[metaKey('snapshots')]??{},['pendingDayAdvance','pendingTimeSkip']);
                 if(!active||Object.values(snapshots).filter(s=>s?.pendingDayAdvance||s?.pendingTimeSkip).length!==1)throw Error('ART elapsed-day change requires a story boundary.');
             }
         }
@@ -821,9 +830,16 @@ async function persistMeta(expectedScope, expectations = [], validate = null) {
         riskPromptFence.pending=true;pendingRiskPromptWrites.set(physical,meta);invalidateRiskPrompt();
     }
     if(characterWrite)pendingCharacterWrites.set(physical,meta);
+    const weatherWrite=!!meta&&expectations.some(e=>e.key===metaKey("weatherProfiles"));
+    const weatherIncoming=weatherWrite&&expectations.find(e=>e.key===metaKey('weatherProfiles'));
+    const profileIds=value=>Array.isArray(value?.profiles)?value.profiles.filter(p=>p&&typeof p==='object'&&!Array.isArray(p)).map((p,i)=>String(p.id||`weather_profile_${i+1}`)):[];
+    const oldWeatherIds=weatherWrite?profileIds(meta[metaKey('weatherProfiles')]):[];
+    const newWeatherIds=profileIds(weatherIncoming?.value);
+    if(weatherWrite)pendingWeatherWrites.set(physical,meta);
     if(riskWrite)pendingRiskWrites.set(physical,meta);
     try {
         await persistMetaCandidate(expectedScope,expectations,validate);
+        if(weatherWrite&&(!weatherIncoming.present||oldWeatherIds.some(id=>!newWeatherIds.includes(id))))bumpWeatherAssessmentEpoch(meta);
         if(fence)fence.uncertain=false;
         // Confirmed rumor persistence carries the entire current metadata
         // snapshot, resolving earlier authorization uncertainty as well.
@@ -838,12 +854,14 @@ async function persistMeta(expectedScope, expectations = [], validate = null) {
     }catch(error){
         if(error?.code==='NWST_PERSISTENCE_UNCERTAIN' && (pendingInitialization(meta?.[metaKey(INITIALIZATION_KEY)])||expectations.some(e=>e.key===metaKey(INITIALIZATION_KEY))))markInitializationUncertain(meta);
         if(riskWrite&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')uncertainRisk.add(meta);
+        if(weatherWrite&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')uncertainWeather.add(meta);
         if(characterWrite&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')uncertainCharacterLibrary.add(meta);
         if(fence&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')fence.uncertain=true;
         if(affectsPrompt&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')promptFence.uncertain=true;
         if(affectsRiskPrompt&&error?.code==='NWST_PERSISTENCE_UNCERTAIN')riskPromptFence.uncertain=true;
         throw error;
     }finally{
+        if(weatherWrite){const active=captureChatScope();if(characterPhysicalKey(active)===physical&&active.metadataRef!==meta&&active.metadataRef)uncertainWeather.add(active.metadataRef);if(pendingWeatherWrites.get(physical)===meta)pendingWeatherWrites.delete(physical);}
         if(riskWrite){const active=captureChatScope();if(characterPhysicalKey(active)===physical&&active.metadataRef!==meta&&active.metadataRef)uncertainRisk.add(active.metadataRef);if(pendingRiskWrites.get(physical)===meta)pendingRiskWrites.delete(physical);}
         if(characterWrite){
             const active=captureChatScope();
@@ -912,6 +930,42 @@ async function persistMetaCandidate(expectedScope, expectations = [], validate =
         };
         validate();
     }
+    // Encode only inside the existing native transaction, after logical
+    // validation. Legacy histories are compacted on the next successful NWST
+    // save, never by a separate startup write. A rejected carrier leaves the
+    // original bytes intact. Existing compact rows remain untouched on small
+    // unrelated writes; clear/reset still deletes the entire slot atomically.
+    const snapshotKey = metaKey('snapshots');
+    const incomingSnapshots = expectations.find(e => e.key === snapshotKey);
+    if (incomingSnapshots?.present) {
+        const packed = packWeatherSnapshots(incomingSnapshots.value);
+        expectations = expectations.map(e => e === incomingSnapshots ? {...e,value:packed} : e);
+    } else if (!incomingSnapshots && meta[snapshotKey] && !hasPackedWeatherSnapshots(meta[snapshotKey])) {
+        const original = meta[snapshotKey];
+        const packed = packWeatherSnapshots(original);
+        if (packed !== original) {
+            const baseline = JSON.stringify(original);
+            const priorValidate = validate;
+            validate = () => {
+                priorValidate?.();
+                if (JSON.stringify(meta[snapshotKey]) !== baseline) throw Error('Snapshot history changed before native migration.');
+            };
+            expectations = [...expectations,{key:snapshotKey,present:true,value:packed}];
+        }
+    }
+    const contextKey=metaKey('contextSnapshots');
+    const incomingContext=expectations.find(e=>e.key===contextKey);
+    if(incomingContext?.present){
+        const packed=packContextSnapshots(incomingContext.value);
+        expectations=expectations.map(e=>e===incomingContext?{...e,value:packed}:e);
+    }else if(!incomingContext&&Array.isArray(meta[contextKey])){
+        const original=meta[contextKey],packed=packContextSnapshots(original);
+        if(packed!==original){
+            const baseline=JSON.stringify(original),priorValidate=validate;
+            validate=()=>{priorValidate?.();if(JSON.stringify(meta[contextKey])!==baseline)throw Error('Context snapshot history changed before native migration.');};
+            expectations=[...expectations,{key:contextKey,present:true,value:packed}];
+        }
+    }
     const adapter = await getStockSaveAdapter();
     if (!adapter || typeof adapter.saveQueued !== 'function') {
         throw new MetadataPersistenceError('SillyTavern stock chat persistence is unavailable.');
@@ -978,7 +1032,80 @@ function getChatData(chatId, dataType) {
         return deepClone(DEFAULTS[dataType] ?? null);
     }
 
-    return deepClone(stored);
+    return dataType === 'snapshots' ? unpackWeatherSnapshots(stored) : dataType==='contextSnapshots'?unpackContextSnapshots(stored):deepClone(stored);
+}
+
+// Exact scoped native archive readers. Validate all refs before projecting any
+// header; no cache, no raw-marker bypass, no mutable internal references.
+export function getStorySnapshotHeaders(chatId,fields=['pendingDayAdvance','pendingTimeSkip']){
+    const meta=getChatMeta(chatId,'read story snapshot headers');
+    if(!meta)throw new ChatScopeChangedError();
+    return projectWeatherSnapshotRows(meta[metaKey('snapshots')]??{},fields);
+}
+export function hasPendingStorySnapshot(chatId){
+    return Object.values(getStorySnapshotHeaders(chatId)).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip);
+}
+export function getStorySnapshotRow(chatId,key){
+    const meta=getChatMeta(chatId,'read story snapshot row');
+    if(!meta)throw new ChatScopeChangedError();
+    return readWeatherSnapshotRow(meta[metaKey('snapshots')]??{},key);
+}
+export function captureStorySnapshotView(chatId,fields){
+    const scope=captureExpectedScope(chatId,'capture story snapshots');
+    const meta=getChatMeta(chatId,'capture story snapshots',scope);
+    if(!meta)throw new ChatScopeChangedError();
+    const key=metaKey('snapshots'),raw=meta[key]??{},baseline=JSON.stringify(raw);
+    const rows=projectWeatherSnapshotRows(raw,fields);
+    return {rows,validate:()=>isChatScopeActive(scope)&&JSON.stringify(meta[key]??{})===baseline};
+}
+export function getContextSnapshotHeaders(chatId){
+    const meta=getChatMeta(chatId,'read context snapshot headers');
+    if(!meta)throw new ChatScopeChangedError();
+    return projectContextSnapshotHeaders(meta[metaKey('contextSnapshots')]??[]);
+}
+// A rendered list is only valid for its exact physical owner and carrier.
+// Capture raw serialization, not expanded weather payloads. This prevents an
+// old DOM row from acting on a replacement imported under the same ID.
+export function captureContextSnapshotView(chatId){
+    const scope=captureExpectedScope(chatId,'capture context snapshots');
+    const meta=getChatMeta(chatId,'capture context snapshots',scope);
+    if(!meta)throw new ChatScopeChangedError();
+    const key=metaKey('contextSnapshots'),raw=meta[key]??[],baseline=JSON.stringify(raw);
+    const rows=projectContextSnapshotHeaders(raw);
+    return {rows,validate:()=>isChatScopeActive(scope)&&JSON.stringify(meta[key]??[])===baseline};
+}
+export function getContextSnapshotRow(chatId,id){
+    const meta=getChatMeta(chatId,'read context snapshot row');
+    if(!meta)throw new ChatScopeChangedError();
+    return readContextSnapshotRow(meta[metaKey('contextSnapshots')]??[],id);
+}
+// Diagnostics contain counts/bytes only; logical expansion is explicit.
+export function getStorageDiagnostics(chatId,{logical=false}={}){
+    const scope=captureExpectedScope(chatId,'inspect storage sizes');
+    const meta=getChatMeta(chatId,'inspect storage sizes',scope);
+    if(!meta)throw new ChatScopeChangedError();
+    const bytes=v=>new TextEncoder().encode(JSON.stringify(v)??'').length;
+    const nativeEntries=Object.entries(meta).filter(([k])=>k.startsWith('nwst:'));
+    const entries=nativeEntries.filter(([k])=>Object.hasOwn(DEFAULTS,k.slice(5)));
+    const result=entries.map(([key,value])=>{
+        const type=key.slice(5),row={key:type,nativeBytes:bytes(value)};
+        if(type==='snapshots'||type==='contextSnapshots'){
+            try{
+                const context=type==='contextSnapshots';
+                const headers=context?projectContextSnapshotHeaders(value):projectWeatherSnapshotRows(value,[]);
+                row.count=Object.keys(headers).length;row.encoding=context?(hasPackedContextSnapshots(value)?'context pool v1':'plain'):(hasPackedWeatherSnapshots(value)?'weather pool v1':'plain');row.validation='valid';
+                const nativeWeather=context?(hasPackedContextSnapshots(value)?Object.values(value.rows).map(r=>r.weatherSimulationSnapshot):value.map(r=>r?.payload?.weatherProfilesSnapshot)):Object.values(value).map(r=>r?.weatherSimulationSnapshot);
+                row.nativeWeatherBytes=nativeWeather.reduce((n,v)=>n+bytes(v),0);row.nativeOtherBytes=row.nativeBytes-row.nativeWeatherBytes;
+                if(logical){const data=context?unpackContextSnapshots(value):unpackWeatherSnapshots(value);row.logicalBytes=bytes(data);
+                    if(!context){row.weatherBytes=Object.values(data).reduce((n,r)=>n+bytes(r?.weatherSimulationSnapshot),0);row.otherBytes=row.logicalBytes-row.weatherBytes;}
+                    else{row.weatherBytes=data.reduce((n,r)=>n+bytes(r?.payload?.weatherProfilesSnapshot),0);row.otherBytes=row.logicalBytes-row.weatherBytes;}
+                }
+            }catch{row.validation='invalid';}
+        }else if(type==='weatherProfiles'){row.count=Array.isArray(value?.profiles)?value.profiles.length:0;row.runtimeBytes=(Array.isArray(value?.profiles)?value.profiles:[]).reduce((n,p)=>n+bytes(p?.naturalHazardRuntime),0);row.profileSizes=(Array.isArray(value?.profiles)?value.profiles:[]).map((p,index)=>({index:index+1,bytes:bytes(p),runtimeBytes:bytes(p?.naturalHazardRuntime)}));}
+        return row;
+    });
+    const unknown=nativeEntries.filter(([k])=>!Object.hasOwn(DEFAULTS,k.slice(5)));
+    return {keys:result,unknownKeyCount:unknown.length,unknownNativeBytes:unknown.length?bytes(Object.fromEntries(unknown)):0,totalNativeBytes:bytes(Object.fromEntries(nativeEntries)),logicalRequested:logical};
 }
 
 /**
@@ -1041,11 +1168,42 @@ async function setChatDataNow(chatId, dataType, value, scope, validate = null) {
         const risk=rawRiskBundle(meta);
         if(risk&&elapsed(snapshot)!==elapsed(getChatData(chatId,'worldState'))){
             const active=getActiveStoryOperation(chatId);
-            const pending=Object.values(getChatData(chatId,'snapshots')).filter(s=>s?.pendingDayAdvance||s?.pendingTimeSkip);
+            const pending=Object.values(getStorySnapshotHeaders(chatId)).filter(s=>s?.pendingDayAdvance||s?.pendingTimeSkip);
             if(!active||pending.length!==1)throw Error('ART chronology change requires a guarded story boundary or explicit rebase.');
         }
     }
     await persistMeta(scope, [{ key, present: true, value: snapshot }], check ? () => check(true) : null);
+}
+
+// Capture the raw weather library and physical chat owner at the read boundary.
+// Reused by the ordinary native metadata queue; no separate lock or write path.
+const weatherAssessmentEpochs = new WeakMap();
+function bumpWeatherAssessmentEpoch(meta) {
+    if(meta)weatherAssessmentEpochs.set(meta,(weatherAssessmentEpochs.get(meta)||0)+1);
+}
+// Scope + lifecycle fence, independent of ordinary disjoint profile edits.
+export function captureWeatherAssessmentGuard(chatId) {
+    const scope=captureChatScope(),meta=scope?.metadataRef;
+    const epoch=getStoryOperationEpoch(chatId), lifetime=weatherAssessmentEpochs.get(meta)||0;
+    return () => {
+        if(!meta||scope.chatId!==String(chatId)||!isChatScopeActive(scope))return false;
+        weatherUncertain(meta,scope);
+        return !getActiveStoryOperation(chatId)&&getStoryOperationEpoch(chatId)===epoch
+            &&(weatherAssessmentEpochs.get(meta)||0)===lifetime
+            &&!hasPendingStorySnapshot(chatId);
+    };
+}
+export function captureWeatherWriteGuard(chatId) {
+    const scope = captureChatScope();
+    const key = metaKey('weatherProfiles');
+    const meta = scope?.metadataRef;
+    const raw = JSON.stringify(meta?.[key]);
+    const epoch = getStoryOperationEpoch(chatId);
+    return () => {
+        if (!meta || scope.chatId !== String(chatId) || !isChatScopeActive(scope)) return false;
+        weatherUncertain(meta,scope);
+        return getStoryOperationEpoch(chatId) === epoch && JSON.stringify(meta[key]) === raw;
+    };
 }
 
 function setChatData(chatId, dataType, value, validate = null) {
@@ -1057,9 +1215,10 @@ function setChatData(chatId, dataType, value, validate = null) {
     } catch (error) {
         return Promise.reject(error);
     }
+    if(dataType==="weatherProfiles"&&!validate)validate=captureWeatherWriteGuard(chatId);
     const expected = validate ? JSON.stringify(getChatData(chatId, dataType)) : null;
     const check = validate ? () => validate() === true && JSON.stringify(getChatData(chatId, dataType)) === expected : null;
-    if(check && dataType==='notebook' && typeof validate.ownedNotebookMutation==='function')
+    if(check && dataType==='notebook' && typeof validate?.ownedNotebookMutation==='function')
         check.ownedNotebookMutation=()=>validate.ownedNotebookMutation()===true && JSON.stringify(getChatData(chatId,dataType))===expected;
     return enqueueMetaMutation(chatScopeKey(scope), () => setChatDataNow(chatId, dataType, snapshot, scope, check));
 }
@@ -1084,13 +1243,14 @@ function mutateChatData(chatId, dataType, mutator, validate = null) {
 
         const key = metaKey(dataType);
         const current = Object.prototype.hasOwnProperty.call(meta, key)
-            ? deepClone(meta[key])
+            ? (dataType === 'snapshots' ? unpackWeatherSnapshots(meta[key]) : dataType==='contextSnapshots'?unpackContextSnapshots(meta[key]):deepClone(meta[key]))
             : deepClone(DEFAULTS[dataType] ?? null);
+        const contextBaseline=dataType==='contextSnapshots'?JSON.stringify(meta[key]):null;
         const expected = validate ? JSON.stringify(getChatData(chatId, dataType)) : null;
-        const check = validate ? (insideOwnedMutation = false) => {
-            const result = insideOwnedMutation && dataType === 'notebook' && typeof validate.ownedNotebookMutation === 'function'
-                ? validate.ownedNotebookMutation() : validate();
-            if (result !== true || JSON.stringify(getChatData(chatId, dataType)) !== expected)
+        const check = (validate||dataType==='contextSnapshots') ? (insideOwnedMutation = false) => {
+            const result = !validate|| (insideOwnedMutation && dataType === 'notebook' && typeof validate.ownedNotebookMutation === 'function'
+                ? validate.ownedNotebookMutation() : validate());
+            if (result !== true || validate&&JSON.stringify(getChatData(chatId, dataType)) !== expected || dataType==='contextSnapshots'&&JSON.stringify(meta[key])!==contextBaseline)
                 throw new Error('NWST mutation is no longer valid.');
         } : null;
         // First check the ordinary guard at queue head; allow the special
@@ -1189,7 +1349,7 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope,
     // Expected values and caller validity must survive the host carrier await.
     const importEpoch=getStoryOperationEpoch(chatId);
     const validateTransaction = () => {
-        if(legacyCharacterImport&&(getActiveStoryOperation(chatId)||getStoryOperationEpoch(chatId)!==importEpoch||Object.values(getChatData(chatId,'snapshots')).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip)))throw Error('Cannot import during a story operation or recovery.');
+        if(legacyCharacterImport&&(getActiveStoryOperation(chatId)||getStoryOperationEpoch(chatId)!==importEpoch||hasPendingStorySnapshot(chatId)))throw Error('Cannot import during a story operation or recovery.');
         if (validate && validate() !== true) throw new Error('NWST mutation is no longer valid.');
         if (expectedData) {
             for (const [type, expected] of Object.entries(expectedData)) {
@@ -1204,7 +1364,7 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope,
     const hasRisk=ART_KEYS.some(k=>Object.hasOwn(dataBundle,k));
     const oldRisk=rawRiskBundle(meta);
     if(legacyCharacterImport){
-        if(getActiveStoryOperation(chatId)||Object.values(getChatData(chatId,'snapshots')).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip))throw Error('Cannot import during a story operation or recovery.');
+        if(getActiveStoryOperation(chatId)||hasPendingStorySnapshot(chatId))throw Error('Cannot import during a story operation or recovery.');
         if(hasRisk||oldRisk&&Object.hasOwn(dataBundle,'worldState')){
             const incoming=hasRisk?decodeRiskBundle(dataBundle):null;
             const day=elapsed(dataBundle.worldState??getChatData(chatId,'worldState'));
@@ -1262,14 +1422,19 @@ async function setAllChatDataNow(chatId, dataBundle, expectedData = null, scope,
 function setAllChatData(chatId, dataBundle, expectedData = null, validate = null, options = {}) {
     // Validate and freeze the entire payload before the first metadata mutation.
     const snapshot = deepClone(dataBundle);
-    const expected = expectedData == null ? null : deepClone(expectedData);
+    let expected = expectedData == null ? null : deepClone(expectedData);
+    if(Object.hasOwn(snapshot,"weatherProfiles")&&!Object.hasOwn(expected??{},"weatherProfiles"))expected={...expected,weatherProfiles:getChatData(chatId,"weatherProfiles")};
     let scope;
     try {
         scope = captureExpectedScope(chatId, 'import NWST data');
     } catch (error) {
         return Promise.reject(error);
     }
-    return enqueueMetaMutation(chatScopeKey(scope), () => setAllChatDataNow(chatId, snapshot, expected, scope, validate, false, options.legacyCharacterImport===true, options.riskRebase===true));
+    if(Object.hasOwn(snapshot,'weatherProfiles'))bumpWeatherAssessmentEpoch(scope.metadataRef);
+    return enqueueMetaMutation(chatScopeKey(scope), async () => {
+        await setAllChatDataNow(chatId, snapshot, expected, scope, validate, false, options.legacyCharacterImport===true, options.riskRebase===true);
+        if(Object.hasOwn(snapshot,'weatherProfiles'))bumpWeatherAssessmentEpoch(scope.metadataRef);
+    });
 }
 
 /** Strict native reader: no implicit migration and no uncertain data. */
@@ -1383,7 +1548,7 @@ export function commitBackfillBundle(chatId, bundle, expected, validate) {
  * @param {string} chatId - Accepted for API compatibility
  * @returns {Promise<void>}
  */
-async function deleteAllChatDataNow(chatId, scope) {
+async function deleteAllChatDataNow(chatId, scope, guard) {
     const meta = getChatMeta(chatId, 'delete all', scope);
     if (!meta) throw new Error('Cannot clear NWST data: chat metadata is unavailable or the active chat changed.');
 
@@ -1407,17 +1572,21 @@ async function deleteAllChatDataNow(chatId, scope) {
         expectations.push({ key, present: false });
     }
 
-    await persistMeta(scope, expectations);
+    const validate=()=>{if(!guard())throw new Error("Weather Profile state changed before reset. Refresh and retry.");};
+    validate();
+    await persistMeta(scope, expectations, validate);
 }
 
-function deleteAllChatData(chatId) {
+function deleteAllChatData(chatId, guard = null) {
     let scope;
     try {
         scope = captureExpectedScope(chatId, 'clear NWST data');
     } catch (error) {
         return Promise.reject(error);
     }
-    return enqueueMetaMutation(chatScopeKey(scope), () => deleteAllChatDataNow(chatId, scope));
+    bumpWeatherAssessmentEpoch(scope.metadataRef);
+    const weatherGuard=guard||captureWeatherWriteGuard(chatId);
+    return enqueueMetaMutation(chatScopeKey(scope), () => deleteAllChatDataNow(chatId, scope, weatherGuard));
 }
 
 /**

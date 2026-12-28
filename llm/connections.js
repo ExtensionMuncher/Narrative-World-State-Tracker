@@ -21,9 +21,9 @@
 //   ensures the user knows to configure profiles in Settings.
 // =============================================================================
 
-import { getConnectionProfile } from '../settings.js';
-import { nwstToast } from '../utils.js?v=1.3.92';
-import { dlog } from "../lib/debug.js";
+import { getConnectionProfile } from '../settings.js?v=1.4.6';
+import { nwstToast } from '../utils.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
 
 // ── Per-session warning tracker ───────────────────────────────────────────
 // Track which roles we've already warned about this session so we don't

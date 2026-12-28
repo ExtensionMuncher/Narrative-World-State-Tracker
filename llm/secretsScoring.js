@@ -27,13 +27,13 @@
 // pressures) come pre-computed from the sidecar's cached read.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.92';
-import { getInjectableSecrets } from '../data/notebook.js';
-import { getSceneContext } from './secretsSidecar.js';
+import { getChatId } from '../utils.js?v=1.4.6';
+import { getInjectableSecrets } from '../data/notebook.js?v=1.4.6';
+import { getSceneContext } from './secretsSidecar.js?v=1.4.6';
 import {
     getScoringWeights, getInjectionThreshold,
     getSecretBudgetTokens, getMaxSecretsInjected
-} from '../settings.js';
+} from '../settings.js?v=1.4.6';
 
 
 // Build a Set of whole words present in a normalized text block, for

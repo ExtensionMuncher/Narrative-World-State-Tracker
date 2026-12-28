@@ -1,20 +1,20 @@
-import { explicitProfileOwnership } from '../data/characterLibraryAliases.js';
+import { explicitProfileOwnership } from '../data/characterLibraryAliases.js?v=1.4.6';
 // Native CL4 management UI. Reads only public profile projections; all writes
 // go through the CL2 facade. No provider, chat transcript or localStorage access.
-import { captureChatScope, isChatScopeActive, chatScopeKey } from '../utils.js?v=1.3.92';
-import { readStoredCharacterLibrary } from '../data/storage.js';
-import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js';
-import { editStoredCharacterLibrary, migrateCharacterLibraryForScope } from '../data/characterLibraryStorage.js';
-import { waitForCharacterLibraryLoad } from '../lib/characterLibraryLoad.js';
+import { captureChatScope, isChatScopeActive, chatScopeKey } from '../utils.js?v=1.4.6';
+import { readStoredCharacterLibrary } from '../data/storage.js?v=1.4.6';
+import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js?v=1.4.6';
+import { editStoredCharacterLibrary, migrateCharacterLibraryForScope } from '../data/characterLibraryStorage.js?v=1.4.6';
+import { waitForCharacterLibraryLoad } from '../lib/characterLibraryLoad.js?v=1.4.6';
 import { listCharacterProfiles, listSuppressedCharacters, createCharacter, editCharacter, setCharacterLock,
     setAutomaticProfileUpdates, deleteCharacter, restoreCharacter, previewCharacterMerge, mergeCharacters,
-    projectRiskCharacters, characterAbilitiesMatch, editCharacterAbilities } from '../data/characterLibrary.js';
-import { applyManualTargeted, editManualTargeted, endCharacterTargeted } from '../data/characterTargeted.js';
-import { CHARACTER_LIMITS as L, SUSCEPTIBILITY, nameKey, normalizeFields, memberships } from '../data/characterLibrarySchema.js';
-import { getAllCommunities } from '../data/communities.js';
-import { getAutoAliasBlacklist } from '../data/aliasRegistry.js';
-import { getCurrentDay } from '../data/worldState.js';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
+    projectRiskCharacters, characterAbilitiesMatch, editCharacterAbilities } from '../data/characterLibrary.js?v=1.4.6';
+import { applyManualTargeted, editManualTargeted, endCharacterTargeted } from '../data/characterTargeted.js?v=1.4.6';
+import { CHARACTER_LIMITS as L, SUSCEPTIBILITY, nameKey, normalizeFields, memberships } from '../data/characterLibrarySchema.js?v=1.4.6';
+import { getAllCommunities } from '../data/communities.js?v=1.4.6';
+import { getAutoAliasBlacklist } from '../data/aliasRegistry.js?v=1.4.6';
+import { getCurrentDay } from '../data/worldState.js?v=1.4.6';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
 
 const pane=()=>document.getElementById('nwst-pane-characters');
 const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;};

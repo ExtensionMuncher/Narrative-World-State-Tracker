@@ -1,6 +1,6 @@
 // Automatic public continuity admission, independent of optional Rumor Mill.
 // Do not use names/titles as secrets: only substantive knowledge propositions.
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
 const privateMarkers = /\b(?:secretly|privately (?:plans?|intends?|thought|decided|admitted|said)|strictly private|author[- ]only|not publicly known|nobody knows|known only to|hidden intention|unrevealed|private thought|thought to (?:himself|herself|themselves))\b/i;
 const publicReveal = /\b(?:publicly (?:revealed|announced|disclosed|admitted|confirmed|stated|broadcast)|(?:revealed|announced|disclosed|admitted|confirmed|stated) (?:it )?(?:publicly|to everyone|to the public)|everyone (?:now knows|heard|learned)|public announcement|public record)\b/i;
 const denied = /\b(?:not|never|would|could|might|if|planned to|intended to|rumou?r)\b/i;

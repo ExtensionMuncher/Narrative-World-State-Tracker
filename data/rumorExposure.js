@@ -1,8 +1,8 @@
 // A conservative, timeline-independent reservation ledger. No chat extraction,
 // prompt construction, or consumer activation here.
-import { normalizeClaim, normalizeRumorControls, isRumorSuppressed, RUMOR_MAX_BYTES, dependenciesAllowed } from './rumorSchema.js';
-import { rumorFingerprint, validSecretGrants, secretDependency } from './rumorProjection.js';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js';
+import { normalizeClaim, normalizeRumorControls, isRumorSuppressed, RUMOR_MAX_BYTES, dependenciesAllowed } from './rumorSchema.js?v=1.4.6';
+import { rumorFingerprint, validSecretGrants, secretDependency } from './rumorProjection.js?v=1.4.6';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
 
 const key = e => JSON.stringify([e.profileId,e.rumorId,normalizeClaim(e.claimVariant),e.consumer]);
 const size = x => new TextEncoder().encode(JSON.stringify(x)).length;

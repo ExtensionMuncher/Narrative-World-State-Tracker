@@ -1,7 +1,8 @@
+import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
 // CP1 pure contracts. No runtime, chat, provider or persistence dependencies.
-import { CHARACTER_LIMITS, SUSCEPTIBILITY, nameKey } from './characterLibrarySchema.js';
-import { occurrenceKey, idOrder, RNG_VERSION } from './ambientRiskRandom.js';
-import { genrePool, presetEvent, isPresetName, matchesPreset, isGeneratedPreset, PRESET_TYPES, GENERATED_PRESET_LIMIT } from './ambientRiskPresets.js';
+import { CHARACTER_LIMITS, SUSCEPTIBILITY, nameKey } from './characterLibrarySchema.js?v=1.4.6';
+import { occurrenceKey, idOrder, RNG_VERSION } from './ambientRiskRandom.js?v=1.4.6';
+import { genrePool, presetEvent, isPresetName, matchesPreset, isGeneratedPreset, PRESET_TYPES, GENERATED_PRESET_LIMIT } from './ambientRiskPresets.js?v=1.4.6';
 export const ART_VERSION = 1;
 // Character Library keeps manual and scanner statuses per retained identity,
 // including redirected owners. A merged profile may therefore legitimately
@@ -175,7 +176,8 @@ export const threatId=(v,seed)=>{
     dayNumber(Number(v.split('_')[2]));return v;
 };
 function normalizeThreat(v,seed,cursor){
-    record(v,['id','originIncidentId','categoryId','type','template','organizationId','startDay','endDay','status','closedDay','linkedIncidentIds']);
+    record(v,['id','originIncidentId','categoryId','type','template','organizationId','startDay','endDay','status','closedDay','linkedIncidentIds',...(own(v,'hazardOwnedOrigin')?['hazardOwnedOrigin']:[])]);
+    if(own(v,'hazardOwnedOrigin')&&v.hazardOwnedOrigin!==true)bad('invalid hazard-owned threat origin marker');
     const identity=threatId(v.id,seed),origin=occurrence(v.originIncidentId,seed),template=normalizeThreatTemplate(v.template);
     const startDay=dayNumber(v.startDay),endDay=dayNumber(v.endDay),status=choice(v.status,THREAT_STATUSES),closedDay=v.closedDay===null?null:dayNumber(v.closedDay);
     const originDay=Number(origin.split('_')[2]);
@@ -186,7 +188,7 @@ function normalizeThreat(v,seed,cursor){
     if(organizationId&&!CATEGORY_TYPES[type].scopes.includes('organization'))bad('invalid threat organization');
     const linkedIncidentIds=array(v.linkedIncidentIds,THREAT_LIMITS.links,x=>occurrence(x,seed),x=>x);
     if(!linkedIncidentIds.includes(origin)||linkedIncidentIds.some(x=>Number(x.split('_')[2])<originDay||Number(x.split('_')[2])>cursor))bad('invalid threat provenance');
-    return {id:identity,originIncidentId:origin,categoryId:id(v.categoryId),type,template,organizationId,startDay,endDay,status,closedDay,linkedIncidentIds};
+    return {id:identity,originIncidentId:origin,categoryId:id(v.categoryId),type,template,organizationId,startDay,endDay,status,closedDay,linkedIncidentIds,...(v.hazardOwnedOrigin===true?{hazardOwnedOrigin:true}:{})};
 }
 export function createState(seed,day) {return normalizeState({schemaVersion:1,rngVersion:1,seed,cursor:day,fluctuations:[],incidents:[]});}
 // Author-approved, world-observable evidence only. Never derive this from
@@ -248,7 +250,12 @@ export function normalizeState(v) {
     const incidents=ordered(array(v.incidents,LIMITS.completed+LIMITS.pending+LIMITS.active,x=>normalizeIncident(x,seed,cursor),x=>x.id),x=>x.id).sort((a,b)=>a.elapsedDay-b.elapsedDay);
     const pending=incidents.filter(x=>x.status==='pendingApproval').length, active=incidents.filter(x=>isActiveIncident(x,cursor)).length;
     if(pending>LIMITS.pending||active>LIMITS.active||incidents.length-pending-active>LIMITS.completed)capacity('incident capacity');
-    const threats=own(v,'threats')?ordered(array(v.threats,THREAT_LIMITS.active+THREAT_LIMITS.dormant+THREAT_LIMITS.terminal,x=>normalizeThreat(x,seed,cursor),x=>x.id),x=>x.id):null;
+    const threats=own(v,'threats')?ordered(array(v.threats,THREAT_LIMITS.active+THREAT_LIMITS.dormant+THREAT_LIMITS.terminal,x=>normalizeThreat(x,seed,cursor),x=>x.id),x=>x.id).map(t=>{
+        const origin=incidents.find(x=>x.id===t.originIncidentId);
+        // Pure admission: classify only actual retained origin evidence. The
+        // next ordinary owned commit retains this marker after origin eviction.
+        return origin&&hazardOwnedRiskRecord(origin,presetEvent(origin.presetEvent,origin.type))?{...t,hazardOwnedOrigin:true}:t;
+    }):null;
     if(incidents.some(i=>i.threatId&&(Number(i.threatId.split("_")[2])>i.elapsedDay||i.status!=="accepted"||["none","unresolved"].includes(i.outcomeClass))))bad("invalid incident threat chronology");
     if(threats){
         const links=threats.flatMap(t=>t.linkedIncidentIds);if(new Set(links).size!==links.length)bad('duplicate threat provenance');

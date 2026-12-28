@@ -1,14 +1,14 @@
 // CL5: native World State community manager. Membership is a projection of
 // the Character Library; legacy text is retained without rewriting consumers.
-import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
-import { getAllCommunities, addCommunity, updateCommunity, deleteCommunity, findSimilarCommunity, enrollCommunityMembers } from '../data/communities.js';
-import { readStoredCharacterLibrary } from '../data/storage.js';
-import { editStoredCharacterLibrary } from '../data/characterLibraryStorage.js';
-import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js';
-import { listCharacterProfiles } from '../data/characterLibrary.js';
-import { communityMembershipViews, communityAutomatic, setCommunityAutomatic, COMMUNITY_TYPES } from '../data/communityMembership.js';
-import { nameKey, CHARACTER_LIMITS as L } from '../data/characterLibrarySchema.js';
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
+import { getAllCommunities, addCommunity, updateCommunity, deleteCommunity, findSimilarCommunity, enrollCommunityMembers } from '../data/communities.js?v=1.4.6';
+import { readStoredCharacterLibrary } from '../data/storage.js?v=1.4.6';
+import { editStoredCharacterLibrary } from '../data/characterLibraryStorage.js?v=1.4.6';
+import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js?v=1.4.6';
+import { listCharacterProfiles } from '../data/characterLibrary.js?v=1.4.6';
+import { communityMembershipViews, communityAutomatic, setCommunityAutomatic, COMMUNITY_TYPES } from '../data/communityMembership.js?v=1.4.6';
+import { nameKey, CHARACTER_LIMITS as L } from '../data/characterLibrarySchema.js?v=1.4.6';
 const container=()=>document.getElementById('nwst-communities-container');
 const el=(tag,cls='',txt='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
 const append=(node,...children)=>{node.append(...children);return node;};

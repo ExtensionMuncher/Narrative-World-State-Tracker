@@ -20,9 +20,9 @@ import {
     nwstToast,
     updateStatusLabel,
     updatePauseButton
-} from '../index.js';
+} from '../index.js?v=1.4.6';
 
-import { isEnabled } from '../settings.js';
+import { isEnabled } from '../settings.js?v=1.4.6';
 import {
     getCurrentDay,
     updateCurrentDay,
@@ -32,15 +32,15 @@ import {
     getDayBoundarySnapshots,
     getSeasonConfig,
     getExtraMoons,
-    getCondition } from '../data/worldState.js';
-import { getEventsGroupedByTier } from '../data/events.js';
-import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena, refreshExtraMoons } from '../llm/dayAdvancement.js';
-import { executeTimeSkip } from '../llm/timeskip.js';
-import { enabledMoonSlots, projectMoonStrips } from '../lib/moonIdentity.js';
-import { getMoonConfig } from '../data/moons.js';
-import { getScannerHealth } from '../llm/scanner.js?v=1.3.92';
-import { getNagerHolidaysForCurrentDate } from '../data/nagerDate.js';
-import { getWeatherHomeStatus } from '../data/severeWeather.js';
+    getCondition } from '../data/worldState.js?v=1.4.6';
+import { getEventsGroupedByTier } from '../data/events.js?v=1.4.6';
+import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena, refreshExtraMoons } from '../llm/dayAdvancement.js?v=1.4.6';
+import { executeTimeSkip } from '../llm/timeskip.js?v=1.4.6';
+import { enabledMoonSlots, projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
+import { getMoonConfig } from '../data/moons.js?v=1.4.6';
+import { getScannerHealth } from '../llm/scanner.js?v=1.4.6';
+import { getNagerHolidaysForCurrentDate } from '../data/nagerDate.js?v=1.4.6';
+import { getWeatherHomeStatus } from '../data/severeWeather.js?v=1.4.6';
 
 // ── Moon phenomenon descriptions (UI-only — NOT injected into prompts) ────
 const MOON_PHENOMENA_DESCRIPTIONS = {
@@ -970,6 +970,7 @@ function refreshForecastDisplay() {
         return;
     }
 
+    const hazardLabels=getWeatherHomeStatus(chatId)?.forecastHazards;
     let html = '';
     for (let i = 0; i < forecast.length; i++) {
         const day = forecast[i];
@@ -981,6 +982,7 @@ function refreshForecastDisplay() {
             <div class="nwst-wd-name">${escapeHTML(day.label || `Day ${i + 1}`)}</div>
             <div class="nwst-wd-icon">${escapeHTML(day.icon || '—')}</div>
             <div class="nwst-wd-desc">${escapeHTML(day.description || '')}</div>
+            ${hazardLabels?.[i]?.length?`<div class="nwst-setting-sub">${escapeHTML(hazardLabels[i].join('; '))}</div>`:''}
             <div class="nwst-wd-temps">
                 <span class="nwst-wd-hi">${day.highF != null ? day.highF + '°F' : '—'}</span>
                 <span class="nwst-wd-sep">/</span>

@@ -1,3 +1,5 @@
+import * as snapshotWorld from '../data/worldState.js?v=1.4.6';
+import {naturalHazardForecastAuthority,projectAdvisoryForecast} from '../data/weatherEvidence.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Time Skip — llm/timeskip.js
@@ -15,31 +17,31 @@
 // The user should be able to retry the skip cleanly from a known good state.
 // =============================================================================
 
-import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getSetting } from '../index.js';
+import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getSetting } from '../index.js?v=1.4.6';
 import {
     getWorldState, saveWorldState, getCurrentDay, replaceCurrentDay, updateCurrentDay,
     getForecast, replaceMoonPhases,
     getConditions, updateConditionContent, getSettingContext,
     saveSnapshot, getSnapshots, commitTimeSkipSnapshot, deleteSnapshot, getSeasonConfig, getCalendarConfig
-} from '../data/worldState.js';
-import { getAllEvents, saveAllEvents, addEvent, classifyScheduledEventTier } from '../data/events.js';
-import { getNotebook, saveNotebook } from '../data/notebook.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { getLunarAngle, setLunarAngle, getDegreesPerDay, generateMoonPhases, getPhaseAngle, computeLunarAngleFromDate, getMoonPhaseForAngle, computeSeason, refreshExtraMoons, buildMoonPhenomenaOptions } from './dayAdvancement.js';
-import { getEraPin } from '../data/worldState.js';
-import { advanceCurrentCalendarDate, parseCurrentCalendarDate, dayOfYearFor, daysBetweenCalendarDates, wrapDayCount, extractYearFromText, computeDeterministicDate, calendarMonthLayoutFor } from '../lib/calendarMath.js';
-import { dlog } from "../lib/debug.js";
-import { acquireStoryOperation, releaseStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
-import { enabledMoonSlots } from '../lib/moonIdentity.js';
-import { getMoonConfig } from '../data/moons.js';
-import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js';
-import { completeEventParticipants } from './eventParticipants.js';
-import { filterForwardNovelEvents, isLikelyCurrentOccurrenceEvent } from './eventNovelty.js';
-import { captureRumorReader, recordText, protectReplacement, socialField } from './rumorReader.js';
-import { isNarrativeChatMessage } from './detectedEventValidation.js';
-import { getWeatherProfilesState, saveWeatherProfilesState, prepareSevereWeatherAdvance, commitPreparedWeather } from '../data/severeWeather.js';
+} from '../data/worldState.js?v=1.4.6';
+import { getAllEvents, saveAllEvents, addEvent, classifyScheduledEventTier } from '../data/events.js?v=1.4.6';
+import { getNotebook, saveNotebook } from '../data/notebook.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { getLunarAngle, setLunarAngle, getDegreesPerDay, generateMoonPhases, getPhaseAngle, computeLunarAngleFromDate, getMoonPhaseForAngle, computeSeason, refreshExtraMoons, buildMoonPhenomenaOptions } from './dayAdvancement.js?v=1.4.6';
+import { getEraPin } from '../data/worldState.js?v=1.4.6';
+import { advanceCurrentCalendarDate, parseCurrentCalendarDate, dayOfYearFor, daysBetweenCalendarDates, wrapDayCount, extractYearFromText, computeDeterministicDate, calendarMonthLayoutFor } from '../lib/calendarMath.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { acquireStoryOperation, releaseStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
+import { enabledMoonSlots } from '../lib/moonIdentity.js?v=1.4.6';
+import { getMoonConfig } from '../data/moons.js?v=1.4.6';
+import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js?v=1.4.6';
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
+import { filterForwardNovelEvents, isLikelyCurrentOccurrenceEvent } from './eventNovelty.js?v=1.4.6';
+import { captureRumorReader, recordText, protectReplacement, socialField } from './rumorReader.js?v=1.4.6';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { getWeatherProfilesState, restoreWeatherRuntime, prepareSevereWeatherAdvance, commitPreparedWeather } from '../data/severeWeather.js?v=1.4.6';
 
 // ── Internal prompt ───────────────────────────────────────────────────────
 
@@ -56,7 +58,7 @@ You will receive:
 You must update ALL of the following:
 
 1. CURRENT DAY BLOCK: New date, new season, new weather, new moon phase appropriate to the new time period
-2. ALL EVENTS: Mark past-due ordinary events as resolved or missed. Update surviving ordinary events to correct tiers. Generate new dated/ordinary events where the skip context warrants them. Adjust NPC events based on what would plausibly have occurred. PERSISTENT events are excluded from time-skip maintenance: never resolve, miss, re-tier, or create Persistent events merely because time passed; their explicit narrative resolution is handled by the cadence scanner and player review.
+2. ALL EVENTS: Natural hazard formation is reserved to NWST Natural Hazards, never invent a new occurrence as an event. Human response and supported durable consequences are allowed. Mark past-due ordinary events as resolved or missed. Update surviving ordinary events to correct tiers. Generate new dated/ordinary events where the skip context warrants them. Adjust NPC events based on what would plausibly have occurred. PERSISTENT events are excluded from time-skip maintenance: never resolve, miss, re-tier, or create Persistent events merely because time passed; their explicit narrative resolution is handled by the cadence scanner and player review.
 
 NEW-EVENT TEMPORAL CONTRACT — STRICT:
 - eventUpdates.newEvents contains ONLY genuinely NEW, FORWARD-FACING events that are still ahead of the LANDING POINT after the time skip.
@@ -193,6 +195,9 @@ export async function executeTimeSkip(skipDescription) {
     let snapshotKey = null;
     let rollbackPointSaved = false;
     let mutationStarted=false;
+    let weatherBeforeCommit = null;
+    let weatherCommitted = false;
+    let weatherCommittedState = null;
 
     try {
         preSkipSnapshot = {
@@ -478,7 +483,7 @@ export async function executeTimeSkip(skipDescription) {
             const phenOptions = buildMoonPhenomenaOptions(chatId, result.currentDay || currentDay, {
                 cycleDays,
                 forecast: Array.isArray(result.forecast) && result.forecast.length > 0
-                    ? result.forecast
+                    ? projectAdvisoryForecast(result.forecast,naturalHazardForecastAuthority(getWeatherProfilesState(chatId)),getCalendarConfig(chatId).weekDays)
                     : getForecast(chatId)
             });
             if (primaryEnabled) await replaceMoonPhases(chatId, generateMoonPhases(newAngle, 7, 0, phenOptions));
@@ -498,12 +503,17 @@ export async function executeTimeSkip(skipDescription) {
         try {
             const landed = getCurrentDay(chatId);
             if ((landed?.elapsedStoryDays || 0) > (preSkipSnapshot.worldState?.currentDay?.elapsedStoryDays || 0)) {
+                weatherBeforeCommit = getWeatherProfilesState(chatId);
                 landedPreparedWeather = prepareSevereWeatherAdvance(chatId, {
                     targetElapsedDay: Number.isInteger(landed?.elapsedStoryDays) ? landed.elapsedStoryDays : 0,
+                    fromElapsedDay: preSkipSnapshot.worldState?.currentDay?.elapsedStoryDays,
+                    priorDay: preSkipSnapshot.worldState?.currentDay,
                     season: landed?.season || '',
                     dayCount: landed?.dayCount || 1,
                 });
                 await commitPreparedWeather(chatId, landedPreparedWeather);
+                weatherCommitted = landedPreparedWeather?.changed === true;
+                weatherCommittedState = landedPreparedWeather?.state;
                 if (landedPreparedWeather?.toast) nwstToast(landedPreparedWeather.toast, landedPreparedWeather.system?.source === 'override' ? 'info' : 'warning');
             }
         } catch (weatherErr) {
@@ -517,7 +527,7 @@ export async function executeTimeSkip(skipDescription) {
             return false;
         }
         try {
-            const { regenerateForecast } = await import('./dayAdvancement.js');
+            const { regenerateForecast } = await import('./dayAdvancement.js?v=1.4.6');
             const forecastUpdated = await regenerateForecast('forecast');
             if (!forecastUpdated) throw new Error('Landing-day forecast regeneration did not complete.');
             // Time Skip chooses the landing date before Severe Weather can roll.
@@ -553,7 +563,7 @@ export async function executeTimeSkip(skipDescription) {
         // persistent NPC agency. Run only after the landing world's objective
         // state, events, Notebook, weather, and date are committed.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.92');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.4.6');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST Timeskip] Hidden Intentions reconciliation failed (non-fatal):', intentErr);
@@ -588,7 +598,7 @@ export async function executeTimeSkip(skipDescription) {
                 {state:getSnapshots(chatId)[snapshotKey]?.characterLibraryStateSnapshot,ambientRiskState:getSnapshots(chatId)[snapshotKey]?.ambientRiskStateSnapshot});
             await saveAllEvents(chatId, preSkipSnapshot.events);
             await saveNotebook(chatId, preSkipSnapshot.notebook);
-            await saveWeatherProfilesState(chatId, preSkipSnapshot.weatherProfiles);
+            if (weatherCommitted) await restoreWeatherRuntime(chatId, weatherBeforeCommit, weatherCommittedState);
             await commitTimeSkipSnapshot(chatId, snapshotKey,{rollback:true});
             nwstToast(`Time skip failed: ${err.message}. State rolled back.`, 'error');
             if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events', 'world', 'notebook');
@@ -605,7 +615,7 @@ export async function executeTimeSkip(skipDescription) {
         if (rumorBoundaryCommitted && rumorBoundaryScope) {
             void Promise.resolve().then(() => {
                 if (getSetting('enabled') && !getSetting('scanPaused'))
-                    return import('./rumorMaintenance.js').then(({runRumorMaintenance}) =>
+                    return import('./rumorMaintenance.js?v=1.4.6').then(({runRumorMaintenance}) =>
                         runRumorMaintenance(chatId, {scope:rumorBoundaryScope, expectedEpoch:rumorBoundaryEpoch}));
             }).catch(() => undefined);
         }
@@ -622,7 +632,7 @@ export async function executeTimeSkip(skipDescription) {
  */
 export async function recoverInterruptedTimeSkip(chatId = getChatId()) {
     if (!chatId || getChatId() !== chatId) return false;
-    const snapshots = getSnapshots(chatId);
+    const snapshots = snapshotWorld.getSnapshotHeaders?snapshotWorld.getSnapshotHeaders(chatId,['pendingTimeSkip','savedAt']):getSnapshots(chatId);
     const pending = Object.entries(snapshots || {})
         .filter(([key, value]) => key.startsWith('pre_skip_') && value?.pendingTimeSkip === true)
         .sort((a, b) => Number(b[1]?.savedAt || 0) - Number(a[1]?.savedAt || 0));
@@ -630,7 +640,7 @@ export async function recoverInterruptedTimeSkip(chatId = getChatId()) {
 
     const [snapshotKey] = pending[0];
     console.warn(`[NWST Timeskip] Recovering interrupted Time Skip from ${snapshotKey}.`);
-    const { restorePreviousDay } = await import('./dayAdvancement.js');
+    const { restorePreviousDay } = await import('./dayAdvancement.js?v=1.4.6');
     const restored = await restorePreviousDay(snapshotKey, { silent: true });
     if (!restored) return false;
     await commitTimeSkipSnapshot(chatId, snapshotKey,{rollback:true});

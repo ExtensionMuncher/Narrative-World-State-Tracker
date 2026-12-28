@@ -1,5 +1,5 @@
-import { resolveCharacterName } from './characterLibrary.js';
-import { splitMemberText, individualMemberLabels } from './characterIdentityAdmission.js';
+import { resolveCharacterName } from './characterLibrary.js?v=1.4.6';
+import { splitMemberText, individualMemberLabels } from './characterIdentityAdmission.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Communities Data Module — data/communities.js
@@ -22,9 +22,9 @@ import { splitMemberText, individualMemberLabels } from './characterIdentityAdmi
 import {
     getChatData,
     setChatData, readStoredCharacterLibrary, mutateStoredCharacterLibrary
-} from './storage.js';
-import { projectLegacyIdentitySources } from './characterLibraryPersistence.js';
-import { communityMetadata, maintainCommunityIdentities, communityMembershipView, applyAutomaticMembershipRoles, applyCommunityMembershipEdits, removeCommunityMembership } from './communityMembership.js';
+} from './storage.js?v=1.4.6';
+import { projectLegacyIdentitySources } from './characterLibraryPersistence.js?v=1.4.6';
+import { communityMetadata, maintainCommunityIdentities, communityMembershipView, applyAutomaticMembershipRoles, applyCommunityMembershipEdits, removeCommunityMembership } from './communityMembership.js?v=1.4.6';
 
 // ── Default avatar color palette ──────────────────────────────────────────
 // Rotates through these colors for new communities so each has a distinct look.
@@ -158,7 +158,7 @@ function mergeMemberDisplayStrings(existing, incoming) {
 async function notifyHiddenIntentionsOfCommunityChange(chatId, community, reason) {
     try {
         const actors = individualMemberLabels(community?.members);
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.6');
         await markHiddenIntentionsDirty(chatId, actors, reason, { worldDirty: true });
     } catch (e) {
         console.warn('[NWST Communities] Hidden Intentions community notice skipped:', e);

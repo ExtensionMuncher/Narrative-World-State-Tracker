@@ -1,8 +1,8 @@
 // CP4: exactly one explicitly initiated Planning request. The controller
 // returns an ephemeral validated preview + authorization closure, never writes.
-import {captureChatScope,isChatScopeActive,chatScopeKey} from '../utils.js?v=1.3.92';
-import {getStoryOperationEpoch,getActiveStoryOperation} from '../lib/storyOperationLock.js';
-import {buildRiskProfileRequest,parseRiskProfileResponse,prepareGeneratedRiskProfile,buildRiskExpansionRequest,parseRiskExpansionResponse,PROFILE_LIMITS} from './ambientRiskProfileContract.js';
+import {captureChatScope,isChatScopeActive,chatScopeKey} from '../utils.js?v=1.4.6';
+import {getStoryOperationEpoch,getActiveStoryOperation} from '../lib/storyOperationLock.js?v=1.4.6';
+import {buildRiskProfileRequest,parseRiskProfileResponse,prepareGeneratedRiskProfile,buildRiskExpansionRequest,parseRiskExpansionResponse,PROFILE_LIMITS} from './ambientRiskProfileContract.js?v=1.4.6';
 const ready=(status,extra={})=>({status,...extra});
 const inFlight=new Set();
 const snapshot=x=>JSON.stringify(x);
@@ -28,7 +28,7 @@ export function getRiskRecoveryText(scope,setting,preset){
 export async function getRecoverableRiskResponse(scope,preset){
     const unavailable={text:'',isCurrent:()=>false};
     if(!isChatScopeActive(scope))return unavailable;
-    const {getSettingContextProfiles,getSettingContext}=await import('../data/worldState.js');
+    const {getSettingContextProfiles,getSettingContext}=await import('../data/worldState.js?v=1.4.6');
     if(!isChatScopeActive(scope))return unavailable;
     const read=()=>({id:getSettingContextProfiles(scope.chatId).activeProfileId,content:getSettingContext(scope.chatId)});
     const source=read();
@@ -117,7 +117,7 @@ export function createRiskProfileRunner(deps){
 export async function generateAmbientRiskProfile(chatId,options={}){
     const scope=options.scope??captureChatScope(),epoch=getStoryOperationEpoch(String(chatId));
     const [{getSettingContextProfiles,getSettingContext,getCurrentDay},{getConnectionProfile},{getProfileById,generateWithProfileDetailed},{readAmbientRiskView}]=await Promise.all([
-        import('../data/worldState.js'),import('../settings.js'),import('./connections.js'),import('../data/ambientRiskStorage.js')
+        import('../data/worldState.js?v=1.4.6'),import('../settings.js?v=1.4.6'),import('./connections.js?v=1.4.6'),import('../data/ambientRiskStorage.js?v=1.4.6')
     ]);
     const deps={
         capture:captureChatScope,active:isChatScopeActive,epoch:getStoryOperationEpoch,operation:getActiveStoryOperation,

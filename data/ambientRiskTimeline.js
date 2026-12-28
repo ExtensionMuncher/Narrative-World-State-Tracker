@@ -1,8 +1,8 @@
 // Pure timeline/controller contracts. No transcript, storage, provider or UI.
-import {createState,normalizeState,normalizeControls,dayNumber,isActiveIncident,LIMITS,THREAT_LIMITS,capacity} from './ambientRiskSchema.js';
-import {evaluateDay} from './ambientRiskEngine.js';
-import {advanceThreats,applyThreatDecisions,mergeThreatDecisions,linkOrStartThreat} from './ambientRiskThreats.js';
-import {randomUnit,idOrder} from './ambientRiskRandom.js';
+import {createState,normalizeState,normalizeControls,dayNumber,isActiveIncident,LIMITS,THREAT_LIMITS,capacity} from './ambientRiskSchema.js?v=1.4.6';
+import {evaluateDay} from './ambientRiskEngine.js?v=1.4.6';
+import {advanceThreats,applyThreatDecisions,mergeThreatDecisions,linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.6';
+import {randomUnit,idOrder} from './ambientRiskRandom.js?v=1.4.6';
 export const ART_KEYS=Object.freeze(['ambientRiskState','ambientRiskControls']);
 const own=(o,k)=>Object.hasOwn(o,k);
 export const elapsed=world=>dayNumber(world?.currentDay?.elapsedStoryDays??0);
@@ -31,6 +31,13 @@ function retain(incidents,day){
     const completed=incidents.filter(i=>i.status!=='pendingApproval'&&!isActiveIncident(i,day)).sort((a,b)=>a.elapsedDay-b.elapsedDay).slice(-LIMITS.completed);
     return [...protectedRows,...completed];
 }
+// Same-seed, same stable threat identity only. Never revive ownership
+// merely because an older snapshot or import had already evicted its origin.
+function preserveHazardThreatOrigins(state,current){
+    if(!state.threats||!current||state.seed!==current.seed)return state;
+    const owned=new Set((normalizeState(current).threats??[]).filter(t=>t.hazardOwnedOrigin).map(t=>t.id));
+    return {...state,threats:state.threats.map(t=>owned.has(t.id)?{...t,hazardOwnedOrigin:true}:t)};
+}
 export function rewindRisk(bundle,snapshot,day){
     if(!bundle)return null;
     dayNumber(day);
@@ -51,7 +58,7 @@ export function rewindRisk(bundle,snapshot,day){
             next.settingProfileId!==row.rumorDisclosure.profileId))delete next.rumorDisclosure;
         return next;
     });
-    return {controls:bundle.controls,state:suppressState({...state,incidents},bundle.controls)};
+    return {controls:bundle.controls,state:suppressState(preserveHazardThreatOrigins({...state,incidents},bundle.state),bundle.controls)};
 }
 export function rebaseRisk(bundle,day){
     if(!bundle)return null;
@@ -79,7 +86,7 @@ export function mergeRiskImport(current,incoming,day){
         if(JSON.stringify(row.rumorDisclosure)!==JSON.stringify(latest.get(row.id)?.rumorDisclosure))delete next.rumorDisclosure;
         return next;
     });
-    return {controls,state:suppressState({...incoming.state,incidents},controls)};
+    return {controls,state:suppressState(preserveHazardThreatOrigins({...incoming.state,incidents},current?.state),controls)};
 }
 export function reconfigureRisk(previous,controls,day){
     controls=normalizeControls(controls);dayNumber(day);

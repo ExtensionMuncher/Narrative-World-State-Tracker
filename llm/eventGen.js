@@ -1,6 +1,6 @@
-import { captureEventRumors, validateEventRumorBasis } from '../data/rumorEventConsumer.js';
-import { captureRumorReader, recordText } from './rumorReader.js';
-import { isNarrativeChatMessage } from './detectedEventValidation.js';
+import { captureEventRumors, validateEventRumorBasis } from '../data/rumorEventConsumer.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Event Generation — llm/eventGen.js
@@ -21,23 +21,23 @@ import { isNarrativeChatMessage } from './detectedEventValidation.js';
 // world conditions, and active events before being proposed.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
-import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getExtraMoons, getForecast, getCalendarConfig } from '../data/worldState.js';
-import { getMoonConfig } from '../data/moons.js';
-import { projectMoonStrips } from '../lib/moonIdentity.js';
-import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js';
-import { getNotebook } from '../data/notebook.js';
-import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.3.92';
-import { buildAliasRegistry } from '../data/aliasRegistry.js';
-import { eventSemanticallyRepresentsIntention } from './hiddenIntentionsInjection.js';
-import { getHiddenIntentionsConfig } from '../settings.js';
-import { getAllCommunities } from '../data/communities.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { dlog } from "../lib/debug.js";
-import { completeEventParticipants } from './eventParticipants.js';
-import { getChatData, setAllChatData } from '../data/storage.js';
-import { filterForwardNovelEvents } from './eventNovelty.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
+import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getExtraMoons, getForecast, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
+import { getMoonConfig } from '../data/moons.js?v=1.4.6';
+import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
+import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js?v=1.4.6';
+import { getNotebook } from '../data/notebook.js?v=1.4.6';
+import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.4.6';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
+import { eventSemanticallyRepresentsIntention } from './hiddenIntentionsInjection.js?v=1.4.6';
+import { getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
+import { getAllCommunities } from '../data/communities.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
+import { getChatData, setAllChatData } from '../data/storage.js?v=1.4.6';
+import { filterForwardNovelEvents } from './eventNovelty.js?v=1.4.6';
 
 // ── Internal prompts ──────────────────────────────────────────────────────
 
@@ -133,7 +133,7 @@ PARTICIPANT REQUIREMENTS — MANDATORY:
 - Use [] only for genuinely ambient world events with no direct named character involvement.
 - Use exact character names from the supplied chat/community context. Never invent names.
 
-Generate events per category limits: max 2 WORLD events, max 3 GENERATED NPC events per tier. DETECTED NPC events (explicitly stated plans) have no cap — capture all of them. Quality over quantity. If a tier genuinely has nothing plausible, leave it out rather than forcing a weak entry. Return [] only if no events whatsoever can be plausibly generated.
+NWST Natural Hazards exclusively determines natural hazard occurrences. Do not generate independent hazard formation events; human responses and explicit detected plans remain eligible. Generate events per category limits: max 2 WORLD events, max 3 GENERATED NPC events per tier. DETECTED NPC events (explicitly stated plans) have no cap — capture all of them. Quality over quantity. If a tier genuinely has nothing plausible, leave it out rather than forcing a weak entry. Return [] only if no events whatsoever can be plausibly generated.
 
 REMEMBER: World events should feel like a living world. The characters may or may not engage with them, but they exist regardless. NPC events should feel like natural character behavior, not scripted plot points.`;
 

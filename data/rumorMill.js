@@ -1,13 +1,13 @@
 // Native rumor state access and guarded mutations. Semantic maintenance uses
 // this transaction boundary; downstream consumers are not connected.
-import { rumorFingerprint, fingerprintSecret, validSecretGrants, secretDependency } from './rumorProjection.js';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js';
-import { getChatData, setAllChatData, isRumorExposureDurable } from './storage.js';
-import { getCurrentDay, getSettingContextProfiles } from './worldState.js';
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+import { rumorFingerprint, fingerprintSecret, validSecretGrants, secretDependency } from './rumorProjection.js?v=1.4.6';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
+import { getChatData, setAllChatData, isRumorExposureDurable } from './storage.js?v=1.4.6';
+import { getCurrentDay, getSettingContextProfiles } from './worldState.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
 import { normalizeRumorMill, normalizeRumorControls, normalizeRumor,
-    decayRumors, restoreRumorMill, validStoryDay, normalizeClaim, deriveRumorStatus, heatBelow, isRumorSuppressed, isSecretDependent, dependenciesAllowed } from './rumorSchema.js';
+    decayRumors, restoreRumorMill, validStoryDay, normalizeClaim, deriveRumorStatus, heatBelow, isRumorSuppressed, isSecretDependent, dependenciesAllowed } from './rumorSchema.js?v=1.4.6';
 
 export function getRumorState(chatId) { return normalizeRumorMill(getChatData(chatId, 'rumorMill')); }
 export function getRumorControls(chatId) { return normalizeRumorControls(getChatData(chatId, 'rumorControls')); }

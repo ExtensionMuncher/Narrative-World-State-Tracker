@@ -7,8 +7,8 @@
 // state tracks cadence, dirty actors, and scan diagnostics.
 // =============================================================================
 
-import { getNotebook } from './notebook.js';
-import { getChatData, setChatData, mutateChatData, commitBackfillBundle } from './storage.js';
+import { getNotebook } from './notebook.js?v=1.4.6';
+import { getChatData, setChatData, mutateChatData, commitBackfillBundle } from './storage.js?v=1.4.6';
 
 export const INTENTION_TYPES = Object.freeze(['objective', 'active_plan', 'commitment', 'ongoing_priority', 'contingency', 'emerging_interest']);
 export const INTENTION_DOMAINS = Object.freeze([

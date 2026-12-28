@@ -1,3 +1,4 @@
+import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.6';
 // Built-in fictional event variants. These are thematic names and optional
 // circumstances, never outcomes, targets, new categories or permission rules.
 // A stable variant key is persisted on the incident so later preset changes
@@ -154,7 +155,7 @@ export const genreLabels=Object.freeze({fantasy:'Fantasy',urbanFantasy:'Urban Fa
 export function genrePool(genre,type){return typeof genre==='string'&&typeof type==='string'?pools.get(genre+'|'+type)??[]:[];}
 export function presetEvent(key,type){const event=typeof key==='string'?entries.get(key):null;return event?.type===type?event:null;}
 export function choosePresetEvent(category,unit){
-    const pool=genrePool(category.presetGenre,category.type);
+    const pool=genrePool(category.presetGenre,category.type).filter(e=>!isNaturalHazardOwnedText(e.label)&&!isNaturalHazardOwnedText(e.cue)&&e.key!=='fantasy_enchantedWeather');
     return pool.length?pool[Math.floor(unit*pool.length)]:null;
 }
 

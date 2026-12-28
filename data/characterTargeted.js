@@ -1,6 +1,6 @@
 // Durable manual decisions and story-day exposure. No risk simulator access.
-import { normalizeCharacterLibrary, getCharacterProfile, resolveCharacterId } from './characterLibrary.js';
-import { CHARACTER_LIMITS as L, defaultProfileControl, normalizeTargeted, invalid, storyDay, nameKey, newCharacterId } from './characterLibrarySchema.js';
+import { normalizeCharacterLibrary, getCharacterProfile, resolveCharacterId } from './characterLibrary.js?v=1.4.6';
+import { CHARACTER_LIMITS as L, defaultProfileControl, normalizeTargeted, invalid, storyDay, nameKey, newCharacterId } from './characterLibrarySchema.js?v=1.4.6';
 
 function bump(n){if(!Number.isSafeInteger(n+1))invalid('Revision overflow.');return n+1;}
 function control(lib,id){

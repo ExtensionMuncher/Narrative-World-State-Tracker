@@ -8,12 +8,12 @@
 // hiddenIntentionsInjection.js when no active Event already represents the same plan.
 // =============================================================================
 
-import { captureHIRumors, HI_RUMOR_BUDGET } from '../data/rumorHIConsumer.js';
-import { captureRumorReader, recordText } from './rumorReader.js';
-import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
-import { getHiddenIntentionsConfig } from '../settings.js';
-import { resolveProfile, generateWithProfileDetailed } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
+import { captureHIRumors, HI_RUMOR_BUDGET } from '../data/rumorHIConsumer.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
+import { getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
+import { resolveProfile, generateWithProfileDetailed } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
 import {
     getHiddenIntentions, saveHiddenIntentions,
     getHiddenIntentionsState, saveHiddenIntentionsState,
@@ -21,17 +21,17 @@ import {
     getHiddenIntentionsBackfillCheckpoint, commitHiddenIntentionsBackfill,
     normalizeHiddenIntention, repairHiddenIntentions,
     INTENTION_TYPES, INTENTION_DOMAINS, INTENTION_STATUSES, INTENTION_PROGRESS
-} from '../data/hiddenIntentions.js?v=1.3.92';
-import { getWorldState, getSettingContext } from '../data/worldState.js';
-import { getTrackedEvents } from '../data/events.js';
-import { getNotebook } from '../data/notebook.js';
-import { getAllCommunities } from '../data/communities.js';
-import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
-import { getUserCharacterIdentity } from '../data/secretsMeta.js';
-import { dlog } from '../lib/debug.js';
-import { getChatData } from '../data/storage.js';
-import { isNarrativeChatMessage } from './detectedEventValidation.js';
-import { selectHiddenIntentionsForInjection } from './hiddenIntentionsInjection.js';
+} from '../data/hiddenIntentions.js?v=1.4.6';
+import { getWorldState, getSettingContext } from '../data/worldState.js?v=1.4.6';
+import { getTrackedEvents } from '../data/events.js?v=1.4.6';
+import { getNotebook } from '../data/notebook.js?v=1.4.6';
+import { getAllCommunities } from '../data/communities.js?v=1.4.6';
+import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.6';
+import { getUserCharacterIdentity } from '../data/secretsMeta.js?v=1.4.6';
+import { dlog } from '../lib/debug.js?v=1.4.6';
+import { getChatData } from '../data/storage.js?v=1.4.6';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { selectHiddenIntentionsForInjection } from './hiddenIntentionsInjection.js?v=1.4.6';
 
 const CONFIDENCE_RANK = { low: 1, medium: 2, high: 3 };
 let cadenceTimer = null;
@@ -754,7 +754,7 @@ export async function maybeRefreshHiddenIntentionsForPrompt(currentCount = null)
     });
     if (result?.ran && getChatId() === chatId) {
         try {
-            const { updateInjection } = await import('../inject/promptInjector.js');
+            const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.6');
             updateInjection();
         } catch (e) {
             dlog('[NWST HiddenIntentions] Could not rebuild injection after prompt-freshness reconciliation:', e);

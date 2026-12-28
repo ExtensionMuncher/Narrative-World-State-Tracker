@@ -1,12 +1,12 @@
-import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain} from './initializationRecovery.js';
-import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT, detectedTimingContextSignature} from './detectedEventTiming.js';
-import { makePublicContinuityAdmission, admitsPublicEvent } from './publicContinuity.js';
-import { scannerHandoffPending, deferScannerHandoff } from '../lib/scannerHandoff.js';
-import { runInitialization, isInitializationRunning, ownsInitialization, captureInitializationBoundary } from './initialization.js';
-import { readerNarrativeSources } from './rumorGuard.js';
-import { captureRumorReader, recordText } from './rumorReader.js';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
-import { hasExplicitNarrativeEvidence } from './persistentEvidence.js';
+import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain} from './initializationRecovery.js?v=1.4.6';
+import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT, detectedTimingContextSignature} from './detectedEventTiming.js?v=1.4.6';
+import { makePublicContinuityAdmission, admitsPublicEvent } from './publicContinuity.js?v=1.4.6';
+import { scannerHandoffPending, deferScannerHandoff } from '../lib/scannerHandoff.js?v=1.4.6';
+import { runInitialization, isInitializationRunning, ownsInitialization, captureInitializationBoundary } from './initialization.js?v=1.4.6';
+import { readerNarrativeSources } from './rumorGuard.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
+import { hasExplicitNarrativeEvidence } from './persistentEvidence.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Message Scanner — llm/scanner.js
@@ -24,31 +24,31 @@ import { hasExplicitNarrativeEvidence } from './persistentEvidence.js';
 // normal missed/resolved → compaction lifecycle, so nothing is deleted outright.
 // =============================================================================
 
-import { generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js';
-import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js';
-import { getTrackedEvents, getAllEvents } from '../data/events.js';
-import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js';
-import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js';
-import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js';
-import { getAllCommunities, updateCommunity, addCommunity } from '../data/communities.js';
-import { resolveProfile } from './connections.js';
-import { runConsistencyCheck } from './narrativeConsistency.js';
-import { runNotebookReconcile } from './notebookReconcile.js';
-import { getReconcileCadence } from '../settings.js';
-import { runSecretsSidecar } from './secretsSidecar.js';
-import { getSidecarCadence, getSecretDecayThreshold, getHiddenIntentionsConfig } from '../settings.js';
-import { dlog } from "../lib/debug.js";
-import { completeEventParticipants } from './eventParticipants.js';
-import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
-import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js';
-import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.3.92';
-import { getChatData, setChatData, setAllChatData } from '../data/storage.js';
-import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js?v=1.3.92';
-import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js';
-import { isRedundantPersistentState } from './eventNovelty.js';
+import { generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js?v=1.4.6';
+import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
+import { getTrackedEvents, getAllEvents } from '../data/events.js?v=1.4.6';
+import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js?v=1.4.6';
+import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js?v=1.4.6';
+import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js?v=1.4.6';
+import { getAllCommunities, updateCommunity, addCommunity } from '../data/communities.js?v=1.4.6';
+import { resolveProfile } from './connections.js?v=1.4.6';
+import { runConsistencyCheck } from './narrativeConsistency.js?v=1.4.6';
+import { runNotebookReconcile } from './notebookReconcile.js?v=1.4.6';
+import { getReconcileCadence } from '../settings.js?v=1.4.6';
+import { runSecretsSidecar } from './secretsSidecar.js?v=1.4.6';
+import { getSidecarCadence, getSecretDecayThreshold, getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
+import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.6';
+import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js?v=1.4.6';
+import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.4.6';
+import { getChatData, setChatData, setAllChatData } from '../data/storage.js?v=1.4.6';
+import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js?v=1.4.6';
+import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { isRedundantPersistentState } from './eventNovelty.js?v=1.4.6';
 
 // ── Scanner state ─────────────────────────────────────────────────────────
 //
@@ -665,7 +665,7 @@ CATEGORY BOUNDARIES / MACRO THRESHOLDS:
 - POLITICAL: concerns wider power structures, institutions, factions, governance, territorial control, policy/regulatory pressure, leadership/hierarchy, organizational posture, or relationships between institutions/factions. A single case, restraining order, piece of paperwork, target, operative, surveillance post, visitor, arrest, or investigation is NOT a Political World Condition unless the evidence establishes a wider change in institutional/faction behavior. Political AMBIENT may introduce modest background institutional motion — routine guidance/procedural updates, staffing or budget pressure, promotion cycles, municipal initiatives, enforcement-priority shifts, or low-key faction/corporate maneuvering — including named overarching institutions when setting-consistent. It must not invent plot-forcing political upheaval or sweeping changes that would demand immediate story response.
 - SOCIAL: concerns collective behavior, cultural/social norms, community patterns, public routines, workplaces, commerce, social spaces, population habits, reputation patterns, or group-level pressures. A private relationship or isolated interaction is not Social World State merely because other people could plausibly notice it. In SOCIAL AMBIENT mode, season/weather may EXPLAIN collective behavior, but the paragraph must primarily describe what people, communities, workplaces, or social spaces are doing; do not turn Social into a second Environmental condition.
 - SPIRITUAL/SUPERNATURAL: concerns durable metaphysical rules/pressures, supernatural factions, ritual cycles, regional spiritual phenomena, barriers/realms, sacred/profane conditions, or other setting-supported supernatural systems. A single character's aura, emotion, vision, encounter, spell, curse, or spiritual sensation is not a Spiritual World Condition unless it changes the wider metaphysical environment/system. Do not invent a supernatural ontology in AMBIENT mode if the supplied Setting Context/Current Day does not support one. The Current Day spiritualClimate is momentary atmosphere; this World Condition is the more durable metaphysical state behind it.
-- ENVIRONMENTAL: concerns durable physical-world conditions such as seasonal transition, climate pattern, ecology, landscape, water/air conditions, regional hazards, flora/fauna shifts, or persistent environmental change. Today's rain, temperature, fog, or one local weather moment belongs in Current Day unless it reflects a broader/persistent environmental pattern. ENVIRONMENTAL AMBIENT content should stay focused on the physical world and ecology rather than social routines.
+- ENVIRONMENTAL: concerns durable physical-world conditions such as seasonal transition, climate pattern, ecology, landscape, water/air conditions, regional hazards, flora/fauna shifts, or persistent environmental change. Today's rain, temperature, fog, or one local weather moment belongs in Current Day unless it reflects a broader/persistent environmental pattern. ENVIRONMENTAL AMBIENT content should stay focused on the physical world and ecology rather than social routines. Do not invent or independently roll natural hazard occurrences: NWST Natural Hazards owns formation. Report only established lasting physical consequences supported by public narrative or existing public state, not private schedules or speculation.
 
 GROUNDED MACRO TEST:
 - A GROUNDED FACT is not automatically a GROUNDED WORLD CONDITION. The cited evidence must establish a wider change/state at the category's macro scale, not merely an accurate case-specific fact.
@@ -932,6 +932,12 @@ export function startScanner(handoff = null) {
     emitScannerHealth();
 }
 
+// Clear All must restore only the scanner that was active before a
+// definitely rejected reset, never start a different conversation's scanner.
+export function isScannerRunning() {
+    return Boolean(scanTimer) && scannerOwnsActive();
+}
+
 export function stopScanner() {
     if (!scanTimer) return;
     try {
@@ -1175,7 +1181,7 @@ async function checkAndScan(explicitResume=false) {
                 mode: 'initial',
                 validate: valid,
                 ground: async lease => {
-                    const {prepareInitializationSecrets}=await import('./batchScan.js');
+                    const {prepareInitializationSecrets}=await import('./batchScan.js?v=1.4.6');
                     const guard=()=>lease.isCurrent()&&initialBoundaryValid()&&(!journal||journal.matches());
                     journal=makeInitializationJournal({chatId:invocationChatId,mode:'initial',scope,boundary,start:initialStart,read:getChatData,write:setChatData,valid:guard,source:()=>initializationSources(invocationChatId,getChatData)});
                     await journal.begin();
@@ -1195,7 +1201,7 @@ async function checkAndScan(explicitResume=false) {
                 },
                 finalize: async lease => {
                     lease.assertCurrent();
-                    const { initializeHomeFromNarrative, initializeDomainsFromNarrative, initializeCharactersFromNarrative, saveInitializationSnapshot } = await import('./batchScan.js');
+                    const { initializeHomeFromNarrative, initializeDomainsFromNarrative, initializeCharactersFromNarrative, saveInitializationSnapshot } = await import('./batchScan.js?v=1.4.6');
                     lease.assertCurrent();
                     try {
                         const messages = boundary.messages.slice(initialStart, boundary.end);
@@ -1468,7 +1474,7 @@ export async function runScan(windowSize = 0, startIndex = null, initializationT
         try{
             if(!initializationToken&&getChatData(chatId,'characterLibraryControls')?.automatic===true){
                 const characterNarrativeBaseline=JSON.stringify(recentMessages);
-                const {captureCharacterCadence}=await import('./characterLibraryCadence.js');
+                const {captureCharacterCadence}=await import('./characterLibraryCadence.js?v=1.4.6');
                 characterCadence=await captureCharacterCadence(chatId,{
                     day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
                     rangeEnd:rangeStart+recentMessages.length,currentCount:getCurrentMessageCount(),
@@ -1485,7 +1491,7 @@ export async function runScan(windowSize = 0, startIndex = null, initializationT
         let threatCadence=null;
         try{
             if(!initializationToken&&!historical&&scanPhase!=='warmup'&&getChatData(chatId,'ambientRiskControls')?.enabled===true){
-                const {captureThreatCadence}=await import('./ambientRiskCadence.js');
+                const {captureThreatCadence}=await import('./ambientRiskCadence.js?v=1.4.6');
                 threatCadence=await captureThreatCadence(chatId,{day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
                     rangeEnd,currentCount:getCurrentMessageCount(),warmupFloor:0,
                     validate:()=>historyValid()&&validateInput()&&rangeEnd===getCurrentMessageCount(),rumorGuard:scanGuard});
@@ -2074,7 +2080,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     const evUpdates = result.eventUpdates || null;
     if (evUpdates && typeof evUpdates === 'object') {
         try {
-            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js'), chatScope);
+            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js?v=1.4.6'), chatScope);
             // Identical call to the prompt builder's — same list, same order.
             const activeList = input.activeEvents;
             if(JSON.stringify(getTrackedEvents(chatId))!==JSON.stringify(activeList))throw new Error('Event input changed; retry the window.');
@@ -2185,7 +2191,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
         .slice(0, 2);
     if (persistentProposals.length > 0) {
         try {
-            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js'), chatScope);
+            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js?v=1.4.6'), chatScope);
             const existing = getChatData(chatId, 'pendingEvents') || [];
             const originalCount=existing.length;
             const activePersistent = getActivePersistentEvents(chatId).length;

@@ -18,9 +18,9 @@
 // Each entry: { id, ts, ops: [ { scope:'core'|'mystery', field, removed:[], added:[] } ], label }
 // =============================================================================
 
-import { getNotebook, saveNotebook } from './notebook.js';
-import { getChatData, setChatData } from './storage.js';
-import { getChatId } from '../utils.js?v=1.3.92';
+import { getNotebook, saveNotebook } from './notebook.js?v=1.4.6';
+import { getChatData, setChatData } from './storage.js?v=1.4.6';
+import { getChatId } from '../utils.js?v=1.4.6';
 
 const MAX_HISTORY = 15;  // last N scanner mutations are undoable
 

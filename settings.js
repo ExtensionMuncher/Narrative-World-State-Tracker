@@ -25,14 +25,15 @@
 import {
     getSetting,
     setSetting
-} from './index.js';
+} from './index.js?v=1.4.6';
 
 import {
     getAllChatData,
     setAllChatData,
     getChatData,
     DEFAULTS
-} from './data/storage.js';
+} from './data/storage.js?v=1.4.6';
+import { reconcileImportedObservationRuntime } from './data/hazardObservations.js?v=1.4.6';
 
 // A handful of NWST runtime records intentionally live as standalone metadata
 // rather than in storage.js's typed narrative bundle. Full Export All / Import
@@ -49,12 +50,28 @@ function cloneJson(value) {
     return value == null ? value : JSON.parse(JSON.stringify(value));
 }
 
-async function persistNormalizedImportedWeatherProfiles(chatId) {
+function prepareImportedObservationState(chatId,data) {
+    const hasWorld=Object.hasOwn(data,'worldState');
+    if(Object.hasOwn(data,'weatherProfiles')){
+        reconcileImportedObservationRuntime(data.weatherProfiles,hasWorld,data.worldState?.currentDay?.elapsedStoryDays);
+    }else if(hasWorld){
+        // A world-only replacement invalidates CP04 story observations, not
+        // the user's profile configuration. Include the derived reset in the
+        // same native bulk transaction if there is actually anything to reset.
+        const weather=getChatData(chatId,'weatherProfiles');
+        const before=JSON.stringify(weather);
+        reconcileImportedObservationRuntime(weather,false,null);
+        if(before!==JSON.stringify(weather))data.weatherProfiles=weather;
+    }
+}
+async function persistNormalizedImportedWeatherProfiles(chatId, importedWorld) {
     try {
         // Dynamic import avoids the settings -> severeWeather -> worldState -> settings
         // static cycle while still making legacy Weather Profile migration durable.
-        const { getWeatherProfilesState, saveWeatherProfilesState } = await import('./data/severeWeather.js');
-        await saveWeatherProfilesState(chatId, getWeatherProfilesState(chatId));
+        const { getWeatherProfilesState, saveWeatherProfilesState } = await import('./data/severeWeather.js?v=1.4.6');
+        const weather=getWeatherProfilesState(chatId);
+        reconcileImportedObservationRuntime(weather,importedWorld,getChatData(chatId,'worldState')?.currentDay?.elapsedStoryDays);
+        await saveWeatherProfilesState(chatId, weather);
         return true;
     } catch (e) {
         console.error('[NWST Settings] Could not normalize imported Weather Profiles:', e);
@@ -219,7 +236,7 @@ export function setHiddenIntentionsConfigValue(key, value) {
 // ── Injection settings ────────────────────────────────────────────────────
 
 function normalizeInjectionSettings(raw = {}) {
-    const inj = { ...(raw || {}) };
+    const inj = { ...(raw || {}), densityMode: 'combined' };
     if (inj.placement === 'top_an') inj.placement = 'before_main';
     if (inj.placement === 'bottom_an') inj.placement = 'after_main';
     if (!['before_main', 'after_main', 'at_depth'].includes(inj.placement)) inj.placement = 'before_main';
@@ -251,7 +268,7 @@ export function getInjectionDepth() { return getInjectionSettings().depth; }
 export function getInjectionDepthRole() { return getInjectionSettings().depthRole; }
 
 /** Get the current output density mode. @returns {'token-budget'|'combined'|'atmospheric'} */
-export function getDensityMode() { return getSetting('injection').densityMode || 'combined'; }
+export function getDensityMode() { return 'combined'; }
 
 /** Get maximum active events pool size. @returns {number} */
 export function getMaxActiveEvents() { return getSetting('injection').maxActiveEvents ?? 12; }
@@ -446,10 +463,11 @@ export async function importChatData(chatId, jsonString) {
         if (!getActiveChatContext(chatId, 'import chat data')) return false;
         const data = JSON.parse(jsonString);
         if (typeof data !== 'object' || data === null || Array.isArray(data)) return false;
+        prepareImportedObservationState(chatId,data);
         await setAllChatData(chatId, data, null, null, {legacyCharacterImport:true});
         if (!getActiveChatContext(chatId, 'continue importing chat data')) return false;
         if (Object.prototype.hasOwnProperty.call(data, 'weatherProfiles')) {
-            if (!await persistNormalizedImportedWeatherProfiles(chatId)) return false;
+            if (!await persistNormalizedImportedWeatherProfiles(chatId, Object.hasOwn(data,'worldState'))) return false;
         }
         if (!getActiveChatContext(chatId, 'finish importing chat data')) return false;
         return true;
@@ -473,7 +491,7 @@ export function exportAll(chatId) {
     try {
         if (!getActiveChatContext(chatId, 'export all data')) return null;
         const bundle = {
-            version: '1.3.92',
+            version: '1.4.6',
             exportedAt: new Date().toISOString(),
             globalSettings: JSON.parse(exportGlobalSettings()),
             chatData: getAllChatData(chatId,{preserveUninitializedCharacterLibrary:true}),
@@ -511,10 +529,11 @@ export async function importAll(chatId, jsonString) {
         // Restore chat data — MUST await the async write or the success toast
         // fires before data is actually persisted (and failures stay silent).
         if (bundle.chatData) {
+            prepareImportedObservationState(chatId,bundle.chatData);
             await setAllChatData(chatId, bundle.chatData, null, null, {legacyCharacterImport:true});
             if (!getActiveChatContext(chatId, 'continue importing all data')) return false;
             if (Object.prototype.hasOwnProperty.call(bundle.chatData, 'weatherProfiles')) {
-                if (!await persistNormalizedImportedWeatherProfiles(chatId)) return false;
+                if (!await persistNormalizedImportedWeatherProfiles(chatId, Object.hasOwn(bundle.chatData,'worldState'))) return false;
             }
             const restoredMeta = await restoreStandaloneChatMeta(chatId, bundle.standaloneChatMeta || {}, bundle.chatData || {});
             if (!restoredMeta) return false;

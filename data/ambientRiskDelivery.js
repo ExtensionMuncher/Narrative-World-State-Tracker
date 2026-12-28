@@ -1,12 +1,13 @@
-import {formatIncidentNarrative} from './ambientRiskNarrative.js';
-import {presetEvent} from './ambientRiskPresets.js';
+import {hazardOwnedRiskRecord,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.6';
+import {formatIncidentNarrative} from './ambientRiskNarrative.js?v=1.4.6';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
 // Read-only projection of already committed fictional risk records.
 // No raw narrative, freeform profile prose, RNG, provider or persistence.
-import {CATEGORY_TYPES,SEVERITIES,normalizeControls,normalizeState,normalizeProjections} from './ambientRiskSchema.js';
-import {eligibleChar,allowedOutcomes} from './ambientRiskEngine.js';
-import {effectiveRiskControls,retainedRiskCategories} from './ambientRiskActions.js';
-import {applyThreatDecisions} from './ambientRiskThreats.js';
-import {nameKey} from './characterLibrarySchema.js';
+import {CATEGORY_TYPES,SEVERITIES,normalizeControls,normalizeState,normalizeProjections} from './ambientRiskSchema.js?v=1.4.6';
+import {eligibleChar,allowedOutcomes} from './ambientRiskEngine.js?v=1.4.6';
+import {effectiveRiskControls,retainedRiskCategories} from './ambientRiskActions.js?v=1.4.6';
+import {applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.6';
+import {nameKey} from './characterLibrarySchema.js?v=1.4.6';
 
 export const DELIVERY_LIMITS=Object.freeze({dailyCount:2,dailyChars:800,ongoingCount:3,ongoingChars:800});
 const orgTypes=new Set(['organization','school','business','faction']);
@@ -38,7 +39,7 @@ export function selectAmbientRiskDelivery(bundle,{day,characters=[],profiles=[],
     // Archived profiles do not participate in the engine's future draw, but
     // their exact stored permissions can authorize already recorded effects.
     const retainedCategories=retainedRiskCategories(controls);
-    const category=r=>retainedCategories.find(c=>c.categoryId===r.categoryId&&c.type===r.type&&c.enabled&&!c.excluded&&c.weight>0);
+    const category=r=>retainedCategories.find(c=>c.categoryId===r.categoryId&&c.type===r.type&&c.enabled&&!c.excluded&&c.weight>0&&!hazardOwnedRiskCategory(c));
     const group=id=>{
         const g=communities.find(c=>c.communityId===id);
         return g&&!g.excluded&&orgTypes.has(g.type)&&cleanLabel(g.label)&&communities.filter(x=>nameKey(x.label)===nameKey(g.label)).length===1?g.label:null;
@@ -72,7 +73,7 @@ export function selectAmbientRiskDelivery(bundle,{day,characters=[],profiles=[],
         return {narrative:formatted.canonicalSummary,...(contextCue?{contextCue}:{})};
     };
     for(const r of state.incidents){
-        if(r.status!=='accepted'||suppressed.has(r.occurrenceKey)||r.dismissedAtDay!==undefined)continue;
+        if(hazardOwnedRiskRecord(r,presetEvent(r.presetEvent,r.type))||r.status!=='accepted'||suppressed.has(r.occurrenceKey)||r.dismissedAtDay!==undefined)continue;
         const c=category(r);
         if(!c||!c.scopes.includes(r.scope)||SEVERITIES.indexOf(r.severity)>SEVERITIES.indexOf(c.severityLimit))continue;
         const s=subject(r,c);if(!s)continue;
@@ -95,7 +96,7 @@ export function selectAmbientRiskDelivery(bundle,{day,characters=[],profiles=[],
         }
     }
     for(const t of applyThreatDecisions(state,controls).threats??[]){
-        const c=category(t);if(t.status!=='active'||t.startDay>day||t.endDay<=day||!c)continue;
+        const c=category(t);if(t.hazardOwnedOrigin||t.status!=='active'||t.startDay>day||t.endDay<=day||!c)continue;
         const label=t.organizationId?(c.scopes.includes('organization')?group(t.organizationId):null):'background condition';
         if(!label)continue;
         ongoing.push({id:t.id,day:t.startDay,data:{persistentCondition:CATEGORY_TYPES[t.type].label,subject:label,source:'unspecified',status:'active'}});

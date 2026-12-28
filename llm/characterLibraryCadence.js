@@ -1,10 +1,11 @@
-import { maintainCommunityIdentities } from '../data/communityMembership.js';
+import * as snapshotStorage from '../data/storage.js?v=1.4.6';
+import { maintainCommunityIdentities } from '../data/communityMembership.js?v=1.4.6';
 // Isolated extension to the existing World/Community cadence call.
-import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from '../data/storage.js';
-import { projectLegacyIdentitySources, IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js';
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js';
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
-import { profilePrompt, PROFILE_INSTRUCTIONS, prepareEvidence, applyCharacterProposals } from './characterLibraryProposals.js';
+import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from '../data/storage.js?v=1.4.6';
+import { projectLegacyIdentitySources, IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js?v=1.4.6';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
+import { profilePrompt, PROFILE_INSTRUCTIONS, prepareEvidence, applyCharacterProposals } from './characterLibraryProposals.js?v=1.4.6';
 const snapshotText=x=>JSON.stringify(x);
 const identitySources=chatId=>Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
 export function currentEvidenceFloor(day,snapshots,warmupFloor,stateFloor=null){
@@ -24,7 +25,8 @@ export async function captureCharacterCadence(chatId,{day,messages,rangeStart,ra
         if(!initialized||!library.controls.automatic)return null;
         const epoch=getStoryOperationEpoch(chatId);
         const sources=identitySources(chatId),sourceBaseline=snapshotText(sources),libraryBaseline=snapshotText(library);
-        const snapshots=getChatData(chatId,'snapshots'),snapshotBaseline=snapshotText(snapshots);
+        const view=snapshotStorage.captureStorySnapshotView?.(chatId,['pendingDayAdvance','pendingTimeSkip','worldStateSnapshot','characterNarrativeCount']);
+        const snapshots=view?.rows??getChatData(chatId,'snapshots'),snapshotBaseline=view?null:snapshotText(snapshots);
         const floor=currentEvidenceFloor(day,snapshots,warmupFloor,library.state.evidenceFloor);
         if(floor===null||floor>=rangeEnd)return null;
         const table=await prepareEvidence(messages,rangeStart,floor);
@@ -35,7 +37,7 @@ export async function captureCharacterCadence(chatId,{day,messages,rangeStart,ra
         const rumor=text=>rumorGuard.inspect({text,kind:'fact'}).ok;
         const profiles=profilePrompt(library,projection,messages,t=>filter(t)&&rumor(t));
         const valid=()=>validate()&&!getActiveStoryOperation(chatId)&&getStoryOperationEpoch(chatId)===epoch&&
-            snapshotText(identitySources(chatId))===sourceBaseline&&snapshotText(getChatData(chatId,'snapshots'))===snapshotBaseline&&
+            snapshotText(identitySources(chatId))===sourceBaseline&&(view?view.validate():snapshotText(getChatData(chatId,'snapshots'))===snapshotBaseline)&&
             snapshotText(readStoredCharacterLibrary(chatId).library)===libraryBaseline;
         if(!valid())return null;
         return {

@@ -11,10 +11,10 @@
 //   • Secrets: structured field entries (type, title, secret, whoKnows, whoDoesNotKnow, etc.)
 // =============================================================================
 
-import { refreshRumorSecretEditor } from './rumorMill.js';
-import { getChatId, nwstToast } from '../index.js';
-import { undoLastMutation, redoNextMutation, getHistoryStatus } from '../data/notebookHistory.js';
-import { runNotebookReconcile } from '../llm/notebookReconcile.js';
+import { refreshRumorSecretEditor } from './rumorMill.js?v=1.4.6';
+import { getChatId, nwstToast } from '../index.js?v=1.4.6';
+import { undoLastMutation, redoNextMutation, getHistoryStatus } from '../data/notebookHistory.js?v=1.4.6';
+import { runNotebookReconcile } from '../llm/notebookReconcile.js?v=1.4.6';
 import {
 
     getCoreFields, addCoreBullet, updateCoreBullet, deleteCoreBullet,
@@ -22,15 +22,15 @@ import {
     getAllSecrets, addSecret, updateSecret, deleteSecret, resolveArchiveDecision,
     addWhoKnows, removeWhoKnows, addWhoDoesNotKnow, removeWhoDoesNotKnow,
     clearNotebook
-} from '../data/notebook.js';
+} from '../data/notebook.js?v=1.4.6';
 import {
     getHiddenIntentions, getHiddenIntentionsState,
     addHiddenIntention, updateHiddenIntention, deleteHiddenIntention,
     INTENTION_TYPES, INTENTION_DOMAINS
-} from '../data/hiddenIntentions.js?v=1.3.92';
-import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js?v=1.3.92';
-import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
-import { getHiddenIntentionsConfig } from '../settings.js';
+} from '../data/hiddenIntentions.js?v=1.4.6';
+import { runHiddenIntentionsGenerate, runHiddenIntentionsReconcile, purgeUserCharacterIntentions } from '../llm/hiddenIntentions.js?v=1.4.6';
+import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.6';
+import { getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
 
 // Flatten a triggerAnchors object into a comma-separated editable string,
 // and parse it back. Anchors are stored structured but edited as flat text.
@@ -1345,7 +1345,7 @@ function wireNotebookEvents() {
             scanBtn.disabled = true;
             scanBtn.textContent = '⏳ Scanning...';
             try {
-                const { scanForSecrets } = await import('../llm/secretScan.js');
+                const { scanForSecrets } = await import('../llm/secretScan.js?v=1.4.6');
                 const count = await scanForSecrets(chatId);
                 refreshSecretsSection();
                 if (count > 0) {

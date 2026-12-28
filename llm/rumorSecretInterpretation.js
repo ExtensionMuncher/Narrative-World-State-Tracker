@@ -1,7 +1,7 @@
 // Independent author-invoked request. No role resolver, no fallback, no
 // Rumor Mill maintenance or permission writes.
-import {getConnectionProfile} from '../settings.js';
-import {getAllProfiles,generateWithProfileDetailed} from './connections.js';
+import {getConnectionProfile} from '../settings.js?v=1.4.6';
+import {getAllProfiles,generateWithProfileDetailed} from './connections.js?v=1.4.6';
 export const interpretationKey='rumorSecretInterpretationLLM';
 export function eligibleInterpretationProfiles(profiles,planner){
     if(!Array.isArray(profiles))return [];

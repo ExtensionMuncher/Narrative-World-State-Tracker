@@ -1,3 +1,5 @@
+import * as snapshotStorage from './storage.js?v=1.4.6';
+import {naturalHazardForecastAuthority,projectAdvisoryForecast} from './weatherEvidence.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST World State Data Module — data/worldState.js
@@ -27,14 +29,14 @@ import {
     setChatData,
     DEFAULT_SEASON_CONFIG,
     DEFAULT_CALENDAR_CONFIG
-} from './storage.js';
-import { getMaxSnapshotCount } from '../settings.js';
-import { dlog } from "../lib/debug.js";
-import { normalizeDateSub } from "../utils.js?v=1.3.92";
+} from './storage.js?v=1.4.6';
+import { getMaxSnapshotCount } from '../settings.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { normalizeDateSub } from "../utils.js?v=1.4.6";
 
 async function notifyHiddenIntentionsWorldChange(chatId, reason = 'World state changed.') {
     try {
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.6');
         await markHiddenIntentionsDirty(chatId, [], reason, { worldDirty: true });
     } catch (e) {
         console.warn('[NWST WorldState] Could not mark Hidden Intentions world state dirty:', e);
@@ -83,7 +85,7 @@ export async function saveWorldState(chatId, worldState, validate = null, charac
     }
 
     if(characterRewind){
-        const {restoreStoredCharacterTimeline}=await import('./characterLibraryStorage.js');
+        const {restoreStoredCharacterTimeline}=await import('./characterLibraryStorage.js?v=1.4.6');
         await restoreStoredCharacterTimeline(chatId,characterRewind.state,normalized,validate,characterRewind.ambientRiskState);
     }else await setChatData(chatId, 'worldState', normalized, validate);
 }
@@ -109,7 +111,10 @@ export function getCurrentDay(chatId) {
  */
 export async function updateCurrentDay(chatId, dayData, validate = null) {
     const ws = getWorldState(chatId);
-    ws.currentDay = { ...ws.currentDay, ...dayData };
+    const prior=ws.currentDay;
+    ws.currentDay = { ...prior, ...dayData };
+    if(prior?.hazardWeatherObservation&&!Object.hasOwn(dayData,'hazardWeatherObservation')&&
+        ['weatherToday','dateDisplay','dateSub','elapsedStoryDays'].some(k=>Object.hasOwn(dayData,k)&&dayData[k]!==prior[k]))delete ws.currentDay.hazardWeatherObservation;
     await saveWorldState(chatId, ws, validate);
 }
 
@@ -120,7 +125,10 @@ export async function updateCurrentDay(chatId, dayData, validate = null) {
  */
 export async function replaceCurrentDay(chatId, newCurrentDay, validate = null) {
     const ws = getWorldState(chatId);
-    ws.currentDay = newCurrentDay;
+    ws.currentDay = {...newCurrentDay};
+    // Replacement paths (batch/skip) may inherit a prior marker via spreads.
+    // Only guarded Current Day synthesis explicitly supplies new evidence.
+    delete ws.currentDay.hazardWeatherObservation;
     await saveWorldState(chatId, ws, validate);
 }
 
@@ -133,7 +141,7 @@ export async function replaceCurrentDay(chatId, newCurrentDay, validate = null) 
  */
 export function getForecast(chatId) {
     const ws = getWorldState(chatId);
-    return ws.forecast;
+    return projectAdvisoryForecast(ws.forecast,naturalHazardForecastAuthority(getChatData(chatId,'weatherProfiles')),getCalendarConfig(chatId).weekDays);
 }
 
 /**
@@ -143,7 +151,7 @@ export function getForecast(chatId) {
  */
 export async function replaceForecast(chatId, forecast, validate = null) {
     const ws = getWorldState(chatId);
-    ws.forecast = forecast;
+    ws.forecast = projectAdvisoryForecast(forecast,naturalHazardForecastAuthority(getChatData(chatId,'weatherProfiles')),getCalendarConfig(chatId).weekDays);
     await saveWorldState(chatId, ws, validate);
 }
 
@@ -633,12 +641,12 @@ export async function deleteSnapshot(chatId, rangeKey) {
 }
 
 export async function commitDayAdvanceSnapshot(chatId, rangeKey) {
-    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js');
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.6');
     return commitAmbientRiskBoundary(chatId,rangeKey,'daily');
 }
 
 export async function commitTimeSkipSnapshot(chatId, rangeKey, options = {}) {
-    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js');
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.6');
     return commitAmbientRiskBoundary(chatId,rangeKey,'skip',options);
 }
 
@@ -663,6 +671,10 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
     const riskControls=getChatData(chatId,'ambientRiskControls');
     const riskBaseline=JSON.stringify([riskState,riskControls]);
     const worldBaseline=JSON.stringify(getChatData(chatId,'worldState'));
+    const weatherBaseline=getChatData(chatId,'weatherProfiles');
+    const weatherBaselineJSON=JSON.stringify(weatherBaseline);
+    const pendingBoundary=snapshotMeta.pendingDayAdvance||snapshotMeta.pendingTimeSkip;
+    if(pendingBoundary&&JSON.stringify(worldStateSnapshot)!==worldBaseline)throw Error('Current Day changed before saving the chronology snapshot.');
     if((snapshotMeta.pendingDayAdvance||snapshotMeta.pendingTimeSkip)&&Object.values(snapshots).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip))throw Error('Recover existing pending story operation first.');
     if(riskState&&riskState.cursor!==(worldStateSnapshot?.currentDay?.elapsedStoryDays??0))throw Error('ART snapshot cursor does not match story day.');
 
@@ -684,13 +696,15 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
         activeSettingContextProfileId: getSettingContextProfiles(chatId)?.activeProfileId || null,
         activeWeatherProfileId: getChatData(chatId, 'weatherProfiles')?.activeProfileId || null,
         weatherSimulationSnapshot: (() => {
-            const weather = getChatData(chatId, 'weatherProfiles');
+            const weather = weatherBaseline;
             return {
+                schemaVersion: 2,
                 activeProfileId: weather?.activeProfileId || null,
                 profileStates: Array.isArray(weather?.profiles) ? weather.profiles.map(p => ({
                     id: p.id,
                     activeSystem: p.activeSystem || null,
-                    history: Array.isArray(p.history) ? p.history : []
+                    history: Array.isArray(p.history) ? p.history : [],
+                    ...(Object.hasOwn(p,'naturalHazardRuntime')?{naturalHazardRuntime:p.naturalHazardRuntime}:{})
                 })) : []
             };
         })(),
@@ -753,7 +767,7 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
         }
     }
 
-    await setChatData(chatId, 'snapshots', snapshots, ()=> (!initialization||(snapshotMeta.validateContext?.()===true&&JSON.stringify(getSnapshots(chatId))===snapshotsBaseline&&JSON.stringify([getChatData(chatId,'worldState'),getChatData(chatId,'events'),getChatData(chatId,'notebook'),getChatData(chatId,'pendingEvents'),getChatData(chatId,'communities')])===sourceBaseline))&&JSON.stringify(getChatData(chatId,'characterLibraryState'))===characterBaseline&&JSON.stringify([getChatData(chatId,'ambientRiskState'),getChatData(chatId,'ambientRiskControls')])===riskBaseline&&(!riskState||JSON.stringify(getChatData(chatId,'worldState'))===worldBaseline));
+    await setChatData(chatId, 'snapshots', snapshots, ()=> (!initialization||(snapshotMeta.validateContext?.()===true&&JSON.stringify(getSnapshots(chatId))===snapshotsBaseline&&JSON.stringify([getChatData(chatId,'worldState'),getChatData(chatId,'events'),getChatData(chatId,'notebook'),getChatData(chatId,'pendingEvents'),getChatData(chatId,'communities')])===sourceBaseline))&&JSON.stringify(getChatData(chatId,'characterLibraryState'))===characterBaseline&&JSON.stringify([getChatData(chatId,'ambientRiskState'),getChatData(chatId,'ambientRiskControls')])===riskBaseline&&(!(riskState||pendingBoundary)||JSON.stringify(getChatData(chatId,'worldState'))===worldBaseline)&&JSON.stringify(getChatData(chatId,'weatherProfiles'))===weatherBaselineJSON);
 }
 
 /**
@@ -762,8 +776,10 @@ export async function saveSnapshot(chatId, rangeKey, worldStateSnapshot, eventsS
  * @param {string} chatId
  * @returns {object|null} The most recent snapshot, or null if none exist
  */
+export function getSnapshotHeaders(chatId,fields){return snapshotStorage.getStorySnapshotHeaders?snapshotStorage.getStorySnapshotHeaders(chatId,fields):getSnapshots(chatId);}
+export function getSnapshotByKey(chatId,key){return snapshotStorage.getStorySnapshotRow?snapshotStorage.getStorySnapshotRow(chatId,key):getSnapshots(chatId)[key]??null;}
 export function getLatestSnapshot(chatId) {
-    const snapshots = getSnapshots(chatId);
+    const snapshots = snapshotStorage.getStorySnapshotHeaders?snapshotStorage.getStorySnapshotHeaders(chatId,['initializationLandmark','messageRangeEnd']):getSnapshots(chatId);
     const keys = Object.keys(snapshots).filter(k=>!snapshots[k]?.initializationLandmark&&!k.startsWith('batch_scan')&&!k.startsWith('initial_scan'));
     if (keys.length === 0) return null;
 
@@ -780,7 +796,7 @@ export function getLatestSnapshot(chatId) {
         if (!validB) return -1;
         return endB - endA;
     });
-    return snapshots[keys[0]];
+    return getSnapshotByKey(chatId,keys[0]);
 }
 
 /**
@@ -795,7 +811,7 @@ export function getLatestSnapshot(chatId) {
  * @returns {object[]} Sorted array of day-boundary snapshot metadata entries
  */
 export function getDayBoundarySnapshots(chatId) {
-    const snapshots = getSnapshots(chatId);
+    const snapshots = snapshotStorage.getStorySnapshotHeaders?snapshotStorage.getStorySnapshotHeaders(chatId,['savedAt','worldStateSnapshot','eventsSnapshot','notebookSnapshot']):getSnapshots(chatId);
     const keys = Object.keys(snapshots);
 
     return keys

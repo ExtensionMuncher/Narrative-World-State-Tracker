@@ -1,12 +1,12 @@
 // Read-only bridge to the existing native generation-time extension prompt.
 // No raw chat, auxiliary model, rolling or downstream writes.
-import {readAmbientRiskView} from '../data/ambientRiskStorage.js';
-import {readStoredCharacterLibrary,readStoredRiskCommunities,isAmbientRiskPromptCurrent} from '../data/storage.js';
-import {projectRiskCharacters,listCharacterProfiles} from '../data/characterLibrary.js';
-import {selectAmbientRiskDelivery} from '../data/ambientRiskDelivery.js';
-import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.3.92';
-import {getStoryOperationEpoch,getActiveStoryOperation} from '../lib/storyOperationLock.js';
-import {isEnabled,isPaused} from '../settings.js';
+import {readAmbientRiskView} from '../data/ambientRiskStorage.js?v=1.4.6';
+import {readStoredCharacterLibrary,readStoredRiskCommunities,isAmbientRiskPromptCurrent} from '../data/storage.js?v=1.4.6';
+import {projectRiskCharacters,listCharacterProfiles} from '../data/characterLibrary.js?v=1.4.6';
+import {selectAmbientRiskDelivery} from '../data/ambientRiskDelivery.js?v=1.4.6';
+import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.4.6';
+import {getStoryOperationEpoch,getActiveStoryOperation} from '../lib/storyOperationLock.js?v=1.4.6';
+import {isEnabled,isPaused} from '../settings.js?v=1.4.6';
 
 const owners=new WeakMap();
 export function captureAmbientRiskDelivery(chatId){

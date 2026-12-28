@@ -1,9 +1,11 @@
+import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
 // Explicit UI decisions; no generation, narrative reads or side effects.
-import {normalizeControls,normalizeState,normalizeProjections,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,CATEGORY_TYPES,isActiveIncident} from './ambientRiskSchema.js';
-import {eligibleChar,allowedOutcomes,distribution} from './ambientRiskEngine.js';
-import {linkOrStartThreat} from './ambientRiskThreats.js';
-import {randomUnit} from './ambientRiskRandom.js';
-import {genrePool,PRESET_TYPES,PRESET_NAMES,isPresetName,matchesPreset,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from './ambientRiskPresets.js';
+import {normalizeControls,normalizeState,normalizeProjections,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,CATEGORY_TYPES,isActiveIncident} from './ambientRiskSchema.js?v=1.4.6';
+import {eligibleChar,allowedOutcomes,distribution} from './ambientRiskEngine.js?v=1.4.6';
+import {linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.6';
+import {randomUnit} from './ambientRiskRandom.js?v=1.4.6';
+import {genrePool,PRESET_TYPES,PRESET_NAMES,isPresetName,matchesPreset,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from './ambientRiskPresets.js?v=1.4.6';
 export const retainedRiskCategories=controls=>[...controls.categories,...Object.values(controls.presetProfiles??{}).flat(),...(controls.retiredCategories??[])];
 const orgTypes=new Set(['organization','school','business','faction']);
 const recoveryRanges={minor:[1,3],moderate:[4,14],severe:[15,60],critical:[15,60]};
@@ -26,6 +28,7 @@ export function effectiveRiskControls(controls,redirects=[]){
     return normalizeControls({...controls,characterExclusions:groupRiskExclusions(controls.characterExclusions,redirects).map(({characterId,categoryId})=>({characterId,categoryId}))});
 }
 export function approvalReason(row,controls,characters,communities,outcome=row.outcomeClass){
+    if(hazardOwnedRiskRecord(row,presetEvent(row.presetEvent,row.type)))return 'Natural hazards belong to the hazard engine; discard this legacy proposal.';
     if(row.status!=='pendingApproval')return 'Proposal is no longer pending.';
     if(!controls.enabled)return 'Enable ART before accepting a proposal.';
     if(controls.suppressed.includes(row.occurrenceKey))return 'Occurrence was removed.';

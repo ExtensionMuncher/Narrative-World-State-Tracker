@@ -20,12 +20,12 @@
 // formats the winners and tracks last-injection bookkeeping.
 // =============================================================================
 
-import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js';
-import { isEnabled, isPaused } from '../settings.js';
-import { selectSecretsForInjection } from './secretsScoring.js';
-import { buildAliasRegistry } from '../data/aliasRegistry.js';
-import { dlog } from '../lib/debug.js';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
+import { isEnabled, isPaused } from '../settings.js?v=1.4.6';
+import { selectSecretsForInjection } from './secretsScoring.js?v=1.4.6';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
+import { dlog } from '../lib/debug.js?v=1.4.6';
 
 /**
  * Build the secrets injection block for the current scene.
@@ -132,7 +132,7 @@ function stampInjection(chatId, secrets) {
     setTimeout(async () => {
         try {
             if (!valid()) return;
-            const { mutateChatData } = await import('../data/storage.js');
+            const { mutateChatData } = await import('../data/storage.js?v=1.4.6');
             if (!valid()) return;
             await mutateChatData(chatId, 'notebook', notebook => {
                 if (!Array.isArray(notebook?.secrets)) return;

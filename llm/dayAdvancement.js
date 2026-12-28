@@ -1,3 +1,5 @@
+import * as snapshotWorld from '../data/worldState.js?v=1.4.6';
+import {ADVISORY_WEATHER_INSTRUCTION,naturalHazardForecastAuthority} from '../data/weatherEvidence.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Day Advancement LLM — llm/dayAdvancement.js
@@ -13,29 +15,29 @@
 // Previous Day: NO API calls — restores saved snapshot exactly.
 // =============================================================================
 
-import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getSetting } from '../index.js';
+import { getChatId, nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getSetting } from '../index.js?v=1.4.6';
 import { getSettingContext, getCurrentDay, updateCurrentDay,
          getForecast, replaceForecast, getMoonPhases, replaceMoonPhases,
          saveSnapshot, deleteSnapshot, commitDayAdvanceSnapshot, getLatestSnapshot, getSnapshots, getWorldState,
          getSeasonConfig, getCalendarConfig, getEraPin,
-         getExtraMoons, saveExtraMoons } from '../data/worldState.js';
-import { computeDeterministicDate, advanceCurrentCalendarDate, applyForecastLabelsFromWeekday, parseCurrentCalendarDate, weekdayIndexFromDisplay, wrapDayCount, extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, addDaysToDate, daysBetweenCalendarDates, calendarMonthLayoutFor, gregorianWeekdayIndex, weekdayIndexForDayCount, dayOfYearFor } from '../lib/calendarMath.js';
-import { getAllEvents, saveAllEvents, rollEventHorizon, compactEventHorizon, classifyScheduledEventTier, reconcileEventTiers } from '../data/events.js';
-import { runEventValidityReview } from './eventValidity.js';
-import { getNotebook } from '../data/notebook.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { dlog } from "../lib/debug.js";
-import { acquireStoryOperation, releaseStoryOperation, getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+         getExtraMoons, saveExtraMoons } from '../data/worldState.js?v=1.4.6';
+import { computeDeterministicDate, advanceCurrentCalendarDate, applyForecastLabelsFromWeekday, parseCurrentCalendarDate, weekdayIndexFromDisplay, wrapDayCount, extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, addDaysToDate, daysBetweenCalendarDates, calendarMonthLayoutFor, gregorianWeekdayIndex, weekdayIndexForDayCount, dayOfYearFor } from '../lib/calendarMath.js?v=1.4.6';
+import { getAllEvents, saveAllEvents, rollEventHorizon, compactEventHorizon, classifyScheduledEventTier, reconcileEventTiers } from '../data/events.js?v=1.4.6';
+import { runEventValidityReview } from './eventValidity.js?v=1.4.6';
+import { getNotebook } from '../data/notebook.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { acquireStoryOperation, releaseStoryOperation, getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
 
 // One in-memory owner per chat. The persisted snapshot marker below handles
 // interrupted/crashed operations across chat switches or page reloads.
 const dayAdvanceInFlight = new Set();
-import { enabledMoonSlots } from '../lib/moonIdentity.js';
-import { getMoonConfig, getMoonPhenomenonOverrides, getOverrideDisplayLabel } from '../data/moons.js';
-import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js';
-import { prepareSevereWeatherAdvance, commitPreparedWeather, formatSystemConstraint, getSevereWeatherConstraint, getWeatherProfileForecastContext } from '../data/severeWeather.js';
+import { enabledMoonSlots } from '../lib/moonIdentity.js?v=1.4.6';
+import { getMoonConfig, getMoonPhenomenonOverrides, getOverrideDisplayLabel } from '../data/moons.js?v=1.4.6';
+import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js?v=1.4.6';
+import { prepareSevereWeatherAdvance, commitPreparedWeather, formatSystemConstraint, getSevereWeatherConstraint, getWeatherProfileForecastContext, getWeatherProfilesState } from '../data/severeWeather.js?v=1.4.6';
 
 
 // ── Moon phase calculation (programmatic — no LLM involvement) ────────────
@@ -1082,10 +1084,14 @@ export async function regenerateForecast(mode = 'all', options = {}) {
             const weatherConstraint = getSevereWeatherConstraint(chatId, currentDay?.elapsedStoryDays || 0);
             const userPrompt = buildForecastOnlyPrompt(currentDay, settingContext, currentForecast, computedSeason, weatherConstraint, weatherProfileContext);
 
-            const scanInputs=()=>JSON.stringify([getCurrentDay(chatId),getForecast(chatId),getWeatherProfileForecastContext(chatId),getSevereWeatherConstraint(chatId,currentDay?.elapsedStoryDays||0)]);
-            const scanBaseline=initializing?scanInputs():null;
-            const forecastValid=()=>valid()&&(!initializing||scanInputs()===scanBaseline);
-            const response = await callLLM(profile, systemPrompt, userPrompt, initializing?forecastValid:null);
+            // Cover every captured forecast input, including the world setting and
+            // calendar/computed season used by both the rendered prompt and labels.
+            // Never publish an answer generated for an older setting context.
+            const advisoryEnabled=naturalHazardForecastAuthority(getWeatherProfilesState(chatId));
+            const scanInputs=()=>JSON.stringify([naturalHazardForecastAuthority(getWeatherProfilesState(chatId)),getCurrentDay(chatId),getForecast(chatId),getSettingContext(chatId),getCalendarConfig(chatId),getSetting('dateFormatDMY')===true,getComputedSeason(chatId),getWeatherProfileForecastContext(chatId),getSevereWeatherConstraint(chatId,currentDay?.elapsedStoryDays||0)]);
+            const scanBaseline=scanInputs();
+            const forecastValid=()=>valid()&&isChatScopeActive(scope)&&getStoryOperationEpoch(chatId)===epoch&&scanInputs()===scanBaseline;
+            const response = await callLLM(profile, systemPrompt+(advisoryEnabled?"\n"+ADVISORY_WEATHER_INSTRUCTION:""), userPrompt, forecastValid);
             if (!forecastValid()) return false;
             if (getChatId() !== chatId) {
                 dlog('[NWST DayAdvancement] Discarded stale forecast result because the active chat changed.');
@@ -1108,7 +1114,7 @@ export async function regenerateForecast(mode = 'all', options = {}) {
                 forecast = applyForecastLabelsFromWeekday(forecast, currentWeekdayIndex, calCfgFc);
             } else if(initializing) forecast=forecast.map((entry,i)=>({...entry,label:i===0?'Today':'Day '+(i+1)}));
             if(initializing) forecast=forecast.map(entry=>({...entry,...Object.fromEntries(['highF','lowF','highC','lowC','precipChance'].map(key=>[key,Number(entry[key])]))}));
-            await replaceForecast(chatId, forecast, initializing ? forecastValid : null);
+            await replaceForecast(chatId, forecast, forecastValid);
             if (report) report.forecast = 'generated';
         }
 
@@ -1187,6 +1193,8 @@ export async function advanceToNextDay() {
 
     let boundarySnapshotKey = null;
     let mutationStarted = false;
+    let weatherCommitted = false;
+    let weatherRollback = null;
 
     try {
         // 0. Timeline-boundary continuity flush. A day must not advance past
@@ -1196,7 +1204,7 @@ export async function advanceToNextDay() {
         // before the calendar/event horizon moves.
         let boundaryContinuityFresh = true;
         try {
-            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.3.92');
+            const { flushPendingNarrativeBeforeTimelineBoundary } = await import('./scanner.js?v=1.4.6');
             const flush = await flushPendingNarrativeBeforeTimelineBoundary();
             boundaryContinuityFresh = flush.ok || flush.remaining === 0;
             if (flush.processed > 0) {
@@ -1247,11 +1255,12 @@ export async function advanceToNextDay() {
         // advancing the weather simulation without advancing the story date.
         const preparedWeather = prepareSevereWeatherAdvance(chatId, {
             targetElapsedDay: newElapsedStoryDays,
+            fromElapsedDay: currentDay.elapsedStoryDays, priorDay: currentDay,
             season: nextComputedSeason || currentDay.season || '',
             dayCount: nextDayCount,
         });
         const preparedProfile = preparedWeather?.state?.profiles?.find(p => p.id === preparedWeather.state.activeProfileId) || null;
-        const weatherConstraint = preparedWeather?.state?.affectForecast && preparedWeather?.system
+        const weatherConstraint = preparedWeather?.state?.enabled && preparedWeather?.state?.affectForecast
             ? formatSystemConstraint(preparedWeather.system, newElapsedStoryDays, preparedProfile)
             : '';
 
@@ -1261,7 +1270,7 @@ export async function advanceToNextDay() {
 
         // 4. Call the Day Advancement LLM
         const systemPrompt = detDate ? DAY_ADVANCEMENT_DETERMINISTIC_SYSTEM_PROMPT : DAY_ADVANCEMENT_SYSTEM_PROMPT;
-        const response = await callLLM(profile, systemPrompt, userPrompt);
+        const response = await callLLM(profile, systemPrompt+(naturalHazardForecastAuthority(preparedWeather?.state)?"\n"+ADVISORY_WEATHER_INSTRUCTION:""), userPrompt);
         if (!isChatScopeActive(rumorBoundaryScope)) {
             dlog('[NWST DayAdvancement] Discarded stale day-advancement result because the active chat changed.');
             return false;
@@ -1295,8 +1304,12 @@ export async function advanceToNextDay() {
         // is complete. Create the rollback checkpoint at the last possible
         // moment before mutation so failed/abandoned LLM calls cannot pollute
         // Previous Day history with a no-op snapshot.
+        const priorDayValid=()=>JSON.stringify(getCurrentDay(chatId))===JSON.stringify(currentDay);
+        if(!priorDayValid())throw Error('Current Day changed before weather observation boundary. Retry.');
+        preparedWeather.assertCurrent?.();
         boundarySnapshotKey = await saveDayBoundarySnapshot(chatId);
-        mutationStarted = true;
+        if(!priorDayValid())throw Error('Current Day changed while saving observation boundary. Retry.');
+        preparedWeather.assertCurrent?.();
 
         // 6. Save the results (date + forecast from LLM)
         //    When the seasonal engine is active (mode 'auto' or 'static'), the
@@ -1315,16 +1328,20 @@ export async function advanceToNextDay() {
             season: finalSeason,
             dayCount: newDayCount,
             elapsedStoryDays: newElapsedStoryDays
-        });
+        },priorDayValid);
+        mutationStarted = true;
 
         await commitPreparedWeather(chatId, preparedWeather);
+        weatherCommitted = preparedWeather?.changed === true;
+        if (weatherCommitted) weatherRollback = preparedWeather.state;
         if (preparedWeather?.toast) nwstToast(preparedWeather.toast, preparedWeather.system?.source === 'override' ? 'info' : 'warning');
 
         // ★ PRESERVE EXISTING FORECAST if LLM returned empty/invalid
         if (result.forecast && result.forecast.length > 0) {
             await replaceForecast(chatId, result.forecast);
-            if (preparedWeather?.state?.affectForecast && ['active', 'recovery'].includes(preparedWeather.status) && result.forecast[0]?.description) {
-                await updateCurrentDay(chatId, { weatherToday: result.forecast[0].description });
+            const safeToday=getForecast(chatId)?.[0];
+            if (preparedWeather?.state?.affectForecast && ['active', 'recovery'].includes(preparedWeather.status) && safeToday?.description) {
+                await updateCurrentDay(chatId, { weatherToday: safeToday.description });
             }
         } else {
             console.warn('[NWST DayAdvancement] LLM returned empty/invalid forecast — preserving existing forecast');
@@ -1348,7 +1365,7 @@ export async function advanceToNextDay() {
         // forecast, not the stale pre-advancement Current Day.
         const updatedDay = getCurrentDay(chatId);
         const effectiveForecast = (result.forecast && result.forecast.length > 0)
-            ? result.forecast
+            ? getForecast(chatId)
             : currentForecast;
         const phenOptions = buildMoonPhenomenaOptions(chatId, updatedDay, {
             cycleDays,
@@ -1427,7 +1444,7 @@ export async function advanceToNextDay() {
         // 8. Trigger Current Day synthesis (via its own Planning LLM profile)
         nwstToast('Updating current day...', 'info');
         try {
-            const { synthesizeCurrentDay } = await import('./currentDaySynth.js');
+            const { synthesizeCurrentDay } = await import('./currentDaySynth.js?v=1.4.6');
             // Do NOT pass profile — let synthesizeCurrentDay() use its own
             // default Planning LLM profile, which has the correct system prompt
             // for the markdown/JSON output format.
@@ -1446,7 +1463,7 @@ export async function advanceToNextDay() {
         //      means repeat runs create nothing. New events start in "This
         //      month" and the ladder walks them forward on later advances.
         try {
-            const { materializeSpecialDays } = await import('../data/specialDays.js');
+            const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.6');
             const createdSpecial = await materializeSpecialDays(chatId);
             if (createdSpecial > 0) {
                 dlog(`[NWST DayAdvancement] Materialized ${createdSpecial} special day event(s).`);
@@ -1494,7 +1511,7 @@ export async function advanceToNextDay() {
         //      state and event lifecycle are committed, but before event top-up
         //      consults private NPC agency for new candidate developments.
         try {
-            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.3.92');
+            const { runHiddenIntentionsDayAdvance } = await import('./hiddenIntentions.js?v=1.4.6');
             await runHiddenIntentionsDayAdvance(chatId);
         } catch (intentErr) {
             console.warn('[NWST DayAdvancement] Hidden Intentions reconciliation failed (non-fatal):', intentErr);
@@ -1527,7 +1544,7 @@ export async function advanceToNextDay() {
         let rolledBack = false;
         if (mutationStarted && boundarySnapshotKey && isChatScopeActive(rumorBoundaryScope)) {
             try {
-                rolledBack = await restorePreviousDay(boundarySnapshotKey, { silent: true, allowDuringForeground: true });
+                rolledBack = await restorePreviousDay(boundarySnapshotKey, { silent: true, allowDuringForeground: true, skipWeatherRestore: !weatherCommitted, preserveWeatherSelection: true, weatherRollback });
                 if (rolledBack) await deleteSnapshot(chatId, boundarySnapshotKey);
             } catch (rollbackErr) {
                 console.error('[NWST DayAdvancement] Rollback after failed advance also failed:', rollbackErr);
@@ -1549,7 +1566,7 @@ export async function advanceToNextDay() {
         if (rumorBoundaryCommitted && rumorBoundaryScope) {
             void Promise.resolve().then(() => {
                 if (getSetting('enabled') && !getSetting('scanPaused'))
-                    return import('./rumorMaintenance.js').then(({runRumorMaintenance}) =>
+                    return import('./rumorMaintenance.js?v=1.4.6').then(({runRumorMaintenance}) =>
                         runRumorMaintenance(chatId, {scope:rumorBoundaryScope, expectedEpoch:rumorBoundaryEpoch}));
             }).catch(() => undefined);
         }
@@ -1565,7 +1582,7 @@ export async function advanceToNextDay() {
  */
 export async function recoverInterruptedDayAdvancement(chatId = getChatId()) {
     if (!chatId || getChatId() !== chatId || dayAdvanceInFlight.has(chatId)) return false;
-    const snapshots = getSnapshots(chatId);
+    const snapshots = snapshotWorld.getSnapshotHeaders?snapshotWorld.getSnapshotHeaders(chatId,['pendingDayAdvance','savedAt']):getSnapshots(chatId);
     const pending = Object.entries(snapshots || {})
         .filter(([key, value]) => key.startsWith('day_') && value?.pendingDayAdvance === true)
         .sort((a, b) => Number(b[1]?.savedAt || 0) - Number(a[1]?.savedAt || 0));
@@ -1608,8 +1625,7 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
 
     let snapshot;
     if (snapshotKey) {
-        const snapshots = getSnapshots(chatId);
-        snapshot = snapshots[snapshotKey];
+        snapshot = snapshotWorld.getSnapshotByKey?snapshotWorld.getSnapshotByKey(chatId,snapshotKey):getSnapshots(chatId)[snapshotKey];
         if(snapshot?.initializationLandmark||String(snapshotKey).startsWith('batch_scan')||String(snapshotKey).startsWith('initial_scan')){
             nwstToast('Initialization landmarks are not previous-day snapshots.','warning');return false;
         }
@@ -1632,10 +1648,10 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
     try {
         // Restore world state
         if (snapshot.worldStateSnapshot) {
-            const wsModule = await import('../data/worldState.js');
+            const wsModule = await import('../data/worldState.js?v=1.4.6');
             await wsModule.saveWorldState(chatId, snapshot.worldStateSnapshot,()=>isChatScopeActive(rewindScope),{state:snapshot.characterLibraryStateSnapshot,ambientRiskState:snapshot.ambientRiskStateSnapshot});
         } else {
-            const {restoreStoredCharacterTimeline}=await import('../data/characterLibraryStorage.js');
+            const {restoreStoredCharacterTimeline}=await import('../data/characterLibraryStorage.js?v=1.4.6');
             await restoreStoredCharacterTimeline(chatId,snapshot.characterLibraryStateSnapshot,undefined,()=>isChatScopeActive(rewindScope),snapshot.ambientRiskStateSnapshot);
         }
 
@@ -1646,7 +1662,7 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
 
         // Restore notebook
         if (snapshot.notebookSnapshot) {
-            const nbModule = await import('../data/notebook.js');
+            const nbModule = await import('../data/notebook.js?v=1.4.6');
             await nbModule.saveNotebook(chatId, snapshot.notebookSnapshot);
         }
 
@@ -1654,7 +1670,7 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         // cadence/runtime bookkeeping from the abandoned future timeline and
         // mark the restored world for a fresh, dirty-gated reconciliation.
         try {
-            const { resetHiddenIntentionsState, saveHiddenIntentionsState } = await import('../data/hiddenIntentions.js?v=1.3.92');
+            const { resetHiddenIntentionsState, saveHiddenIntentionsState } = await import('../data/hiddenIntentions.js?v=1.4.6');
             await resetHiddenIntentionsState(chatId);
             await saveHiddenIntentionsState(chatId, {
                 worldDirty: true,
@@ -1669,47 +1685,63 @@ export async function restorePreviousDay(snapshotKey, options = {}) {
         // snapshot recorded them. Older snapshots simply omit these fields.
         if (snapshot.activeSettingContextProfileId) {
             try {
-                const { setActiveSettingContextProfile } = await import('../data/worldState.js');
+                const { setActiveSettingContextProfile } = await import('../data/worldState.js?v=1.4.6');
                 await setActiveSettingContextProfile(chatId, snapshot.activeSettingContextProfileId);
             } catch (e) { console.warn('[NWST DayAdvancement] Could not restore Setting Context profile:', e); }
         }
-        if (snapshot.weatherSimulationSnapshot) {
+        if (!options.skipWeatherRestore && snapshot.weatherSimulationSnapshot) {
             try {
-                const { getWeatherProfilesState, saveWeatherProfilesState } = await import('../data/severeWeather.js');
+                const { getWeatherProfilesState, saveWeatherProfilesState, weatherRuntimeFingerprint, restoreHazardObservationRuntime } = await import('../data/severeWeather.js?v=1.4.6');
                 const weather = getWeatherProfilesState(chatId);
                 const snapWeather = snapshot.weatherSimulationSnapshot;
-                if (snapWeather.activeProfileId && weather.profiles.some(p => p.id === snapWeather.activeProfileId)) {
+                if (!options.preserveWeatherSelection && snapWeather.activeProfileId && weather.profiles.some(p => p.id === snapWeather.activeProfileId)) {
                     weather.activeProfileId = snapWeather.activeProfileId;
                 }
+                const runtime = weatherRuntimeFingerprint;
                 for (const saved of (snapWeather.profileStates || [])) {
                     const profile = weather.profiles.find(p => p.id === saved.id);
                     if (!profile) continue;
+                    if (options.weatherRollback) {
+                        const after = options.weatherRollback.profiles?.find(p=>p.id===saved.id);
+                        if (!after || runtime(saved)===runtime(after)) continue;
+                        if (runtime(profile)!==runtime(after)) throw new Error('Weather runtime changed during rollback; recover the pending story boundary.');
+                    }
                     profile.activeSystem = saved.activeSystem || null;
                     profile.history = Array.isArray(saved.history) ? saved.history : [];
+                    restoreHazardObservationRuntime(profile,saved);
                 }
-                await saveWeatherProfilesState(chatId, weather);
+                if(!options.weatherRollback)for(const p of weather.profiles)if(!(snapWeather.profileStates||[]).some(s=>s.id===p.id))restoreHazardObservationRuntime(p,null);
+                await saveWeatherProfilesState(chatId, weather, null, {restoreRuntime:true});
             } catch (e) { console.error('[NWST DayAdvancement] Could not restore severe-weather simulation state:', e); throw e; }
-        } else if (snapshot.activeWeatherProfileId) {
+        } else if (!options.skipWeatherRestore && !options.preserveWeatherSelection && snapshot.activeWeatherProfileId) {
             try {
-                const { setActiveWeatherProfile } = await import('../data/severeWeather.js');
+                const { setActiveWeatherProfile } = await import('../data/severeWeather.js?v=1.4.6');
                 await setActiveWeatherProfile(chatId, snapshot.activeWeatherProfileId);
             } catch (e) { console.warn('[NWST DayAdvancement] Could not restore Weather Profile:', e); }
+        }
+
+        if (!options.skipWeatherRestore && !snapshot.weatherSimulationSnapshot) {
+            const { getWeatherProfilesState, saveWeatherProfilesState, restoreHazardObservationRuntime, weatherRuntimeFingerprint } = await import('../data/severeWeather.js?v=1.4.6');
+            const weather=getWeatherProfilesState(chatId);
+            const before=JSON.stringify(weather.profiles.map(weatherRuntimeFingerprint));
+            for(const p of weather.profiles)restoreHazardObservationRuntime(p,null);
+            if(before!==JSON.stringify(weather.profiles.map(weatherRuntimeFingerprint)))await saveWeatherProfilesState(chatId,weather,null,{restoreRuntime:true});
         }
 
         // Older snapshots predate elapsedStoryDays and elapsed event markers.
         // Normalize immediately after restoration so rewinding into legacy data
         // cannot reset duration bookkeeping or leave dayCount monotonic.
-        const { migrateEventData } = await import('../data/events.js');
+        const { migrateEventData } = await import('../data/events.js?v=1.4.6');
         await migrateEventData(chatId);
-        const { migrateTemporalState } = await import('../data/timeMigration.js');
+        const { migrateTemporalState } = await import('../data/timeMigration.js?v=1.4.6');
         await migrateTemporalState(chatId);
 
         // Restore timeline state independently of persistent user controls.
         if (!isChatScopeActive(rewindScope)) throw new Error('Chat changed during rewind.');
-        const { chatDataExists } = await import('../data/storage.js');
+        const { chatDataExists } = await import('../data/storage.js?v=1.4.6');
         if (!isChatScopeActive(rewindScope)) throw new Error('Chat changed during rewind.');
         if (snapshot.rumorMillSnapshot?.rumors?.length || chatDataExists(chatId, 'rumorMill') || chatDataExists(chatId, 'rumorControls')) {
-            const { restoreRumorTimeline } = await import('../data/rumorMill.js');
+            const { restoreRumorTimeline } = await import('../data/rumorMill.js?v=1.4.6');
             await restoreRumorTimeline(chatId, snapshot.rumorMillSnapshot);
             if (!snapshot.rumorMillSnapshot && !options.silent)
                 nwstToast('This older snapshot has no Rumor Mill history; the rumor timeline was reset.', 'info');
@@ -1950,7 +1982,7 @@ function parseDayAdvancementResponse(response, deterministic = false) {
  */
 async function topUpWorldEvents(chatId) {
     try {
-        const { getActiveEvents } = await import('../data/events.js');
+        const { getActiveEvents } = await import('../data/events.js?v=1.4.6');
         const activeEvents = getActiveEvents(chatId);
 
         // Count active world events (non-NPC)
@@ -1970,7 +2002,7 @@ async function topUpWorldEvents(chatId) {
         dlog(`[NWST DayAdvancement] World event pool: ${activeWorldEvents.length} active (immediate: ${immediateWorldEvents.length}, week: ${weekWorldEvents.length})`);
 
         // Import and call event gen for world events only
-        const { regenerateTierEvents } = await import('./eventGen.js');
+        const { regenerateTierEvents } = await import('./eventGen.js?v=1.4.6');
 
         // ★ Always top up the immediate tier if it's empty — day advancement
         //    rolls immediate events as missed, so a fresh batch is expected.
@@ -2096,7 +2128,7 @@ async function saveDayBoundarySnapshot(chatId) {
     const rangeKey = `day_${Date.now()}`;
     let characterNarrativeCount;
     try{
-        const {isNarrativeChatMessage}=await import('./detectedEventValidation.js');
+        const {isNarrativeChatMessage}=await import('./detectedEventValidation.js?v=1.4.6');
         const chat=SillyTavern.getContext().chat;
         if(Array.isArray(chat))characterNarrativeCount=chat.filter(isNarrativeChatMessage).length;
     }catch{}

@@ -1,15 +1,15 @@
-import {populateNarrationProfileSelect,syncNarrationProfileSelects} from './ambientRiskConnection.js';
-import {extractRecoveredRiskResponse,parseRiskProfileResponse,prepareGeneratedRiskProfile,parseRiskExpansionResponse,applyRiskExpansion,isRiskExpansionResponse,isExtremeRiskCategory,buildRiskExpansionRequest} from '../llm/ambientRiskProfileContract.js';
-import {formatIncidentNarrative} from '../data/ambientRiskNarrative.js';
-import {genrePool,genreLabels,presetOptions,presetName,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from '../data/ambientRiskPresets.js';
+import {populateNarrationProfileSelect,syncNarrationProfileSelects,wireNarrationNoThink} from './ambientRiskConnection.js?v=1.4.6';
+import {extractRecoveredRiskResponse,parseRiskProfileResponse,prepareGeneratedRiskProfile,parseRiskExpansionResponse,applyRiskExpansion,isRiskExpansionResponse,isExtremeRiskCategory,buildRiskExpansionRequest} from '../llm/ambientRiskProfileContract.js?v=1.4.6';
+import {formatIncidentNarrative} from '../data/ambientRiskNarrative.js?v=1.4.6';
+import {genrePool,genreLabels,presetOptions,presetName,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from '../data/ambientRiskPresets.js?v=1.4.6';
 // Native World State section. Draft changes are local until explicit save.
-import {captureChatScope,isChatScopeActive,chatScopeKey} from '../utils.js?v=1.3.92';
-import {getStoryOperationEpoch} from '../lib/storyOperationLock.js';
-import {readAmbientRiskPanel,readHistoricalRiskCategoryIds,configureAmbientRisk,decideAmbientIncident,decideAmbientThreat,setAmbientRiskRumorDisclosure} from '../data/ambientRiskStorage.js';
-import {CATEGORY_TYPES,SCOPES,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,THREAT_KINDS,THREAT_LIFECYCLES,THREAT_TEMPLATE_LIMIT,createControls,makeCategory,normalizeControls,isActiveIncident} from '../data/ambientRiskSchema.js';
-import {selectAmbientRiskDelivery} from '../data/ambientRiskDelivery.js';
-import {threatLabel} from '../data/ambientRiskThreats.js';
-import {activeRiskPreset,switchRiskPreset,createGeneratedRiskPreset,createManualRiskPreset,renameRiskPreset,deleteGeneratedRiskPreset,riskOdds,approvalReason,groupRiskExclusions} from '../data/ambientRiskActions.js';
+import {captureChatScope,isChatScopeActive,chatScopeKey} from '../utils.js?v=1.4.6';
+import {getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.6';
+import {readAmbientRiskPanel,readHistoricalRiskCategoryIds,configureAmbientRisk,decideAmbientIncident,decideAmbientThreat,setAmbientRiskRumorDisclosure} from '../data/ambientRiskStorage.js?v=1.4.6';
+import {CATEGORY_TYPES,SCOPES,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,THREAT_KINDS,THREAT_LIFECYCLES,THREAT_TEMPLATE_LIMIT,createControls,makeCategory,normalizeControls,isActiveIncident} from '../data/ambientRiskSchema.js?v=1.4.6';
+import {selectAmbientRiskDelivery} from '../data/ambientRiskDelivery.js?v=1.4.6';
+import {threatLabel} from '../data/ambientRiskThreats.js?v=1.4.6';
+import {activeRiskPreset,switchRiskPreset,createGeneratedRiskPreset,createManualRiskPreset,renameRiskPreset,deleteGeneratedRiskPreset,riskOdds,approvalReason,groupRiskExclusions} from '../data/ambientRiskActions.js?v=1.4.6';
 const sessions=new WeakMap();
 const el=(tag,text='',cls='')=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(text,fn,disabled=false)=>{const b=el('button',text,'menu_button nwst-btn');b.type='button';b.disabled=disabled;b.onclick=fn;return b;};
@@ -56,7 +56,7 @@ function settings(root,s,view){
     narrationProfile.onchange=async()=>{
         const chosen=narrationProfile.value;
         try{
-            const {setConnectionProfile}=await import('../settings.js');
+            const {setConnectionProfile}=await import('../settings.js?v=1.4.6');
             if(!current(root,s)||s.draft!==form||s.busy)return;
             const profiles=globalThis.SillyTavern?.getContext?.()?.extensionSettings?.connectionManager?.profiles||[];
             if(chosen!=='__planning__'&&!profiles.some(p=>p.id===chosen||p.name===chosen))throw Error('Narration profile is unavailable.');
@@ -66,6 +66,10 @@ function settings(root,s,view){
             if(current(root,s)&&s.draft===form){populateNarrationProfileSelect(narrationProfile);report(root,s,error?.message||'Could not save narration profile.');}
         }
     };
+    const noThink=group('nwst-art-grid');
+    noThink.id='nwst-art-narration-nothink';
+    odds.append(title('Narration no-think (per profile)'),noThink,note('Soft appends /no_think; Hard also sends API thinking parameters. Shared with other roles using the same profile; saved immediately.'));
+    wireNarrationNoThink(noThink,()=>current(root,s)&&s.draft===form&&!s.busy);
     check(odds,'Allow background permanent injury',draft,'allowBackgroundPermanentInjury');check(odds,'Allow background deaths',draft,'allowBackgroundDeath');check(odds,'Allow named character permanent injury',draft,'allowPermanentInjury');check(odds,'Allow named character death',draft,'allowDeath');check(odds,'Allow PC offscreen harm',draft,'pcOffscreen');
     odds.append(note('Unnamed background casualties occur automatically when permitted. Named character irreversible outcomes require approval. Individual risk permissions are managed in Character Library.'));
     const advancedBox=details(odds,'Advanced settings'),advanced=group('nwst-art-grid');advancedBox.append(advanced);
@@ -244,7 +248,7 @@ function settings(root,s,view){
         const sourceCurrent=()=>current(root,s)&&s.draft===form&&valid()&&(job.staged||generation===job&&(!expanding||activeRiskPreset(draft)===originalPreset&&JSON.stringify(draft.categories)===originalCategories));
         const staleEditor=()=>{if(ownsEditor())generationStatus.textContent='Story changed. Cancel and reopen settings.';};
         try{
-            const {generateAmbientRiskProfile}=await import('../llm/ambientRiskProfile.js');
+            const {generateAmbientRiskProfile}=await import('../llm/ambientRiskProfile.js?v=1.4.6');
             if(!stillHere()){staleEditor();return;}
             if(job.controller.signal.aborted){generationStatus.textContent='Cancelled. No changes saved.';return;}
             generationStatus.textContent='Planning request queued or running…';
@@ -279,7 +283,7 @@ function settings(root,s,view){
             const ctx=globalThis.SillyTavern?.getContext?.();
             if(!ctx?.callGenericPopup||ctx.POPUP_TYPE?.INPUT===undefined)throw Error('Native input popup unavailable.');
             const before=JSON.stringify(draft.categories),selectedPreset=activeRiskPreset(draft);
-            const recoveryModule=await import('../llm/ambientRiskProfile.js');
+            const recoveryModule=await import('../llm/ambientRiskProfile.js?v=1.4.6');
             const recovered=await recoveryModule.getRecoverableRiskResponse?.(s.scope,selectedPreset);
             const cached=recovered?.text??'',settingCurrent=recovered?.isCurrent??(()=>true);
             if(!draftCurrent()||!settingCurrent()||selectedPreset!==activeRiskPreset(draft)||s.busy||generation?.pending)throw Error('Story or settings changed; recovery not opened.');

@@ -1,10 +1,10 @@
-import { automaticIndividual, individualMemberLabels, rosterLabels } from './characterIdentityAdmission.js';
+import { automaticIndividual, individualMemberLabels, rosterLabels } from './characterIdentityAdmission.js?v=1.4.6';
 // Public-source alias compatibility adapter. Never call the unrestricted resolver here.
 // The existing legacy matching engine runs on a deliberately restricted source set.
 // This module is pure; CL2 will supply chat-scoped snapshots and commit plans.
-import { buildAliasRegistryFromSources, toCanonicalId, aliasOverlapMatch, normalizeBlacklistAliases } from './aliasRegistryCore.js';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js';
-import { CHARACTER_LIMITS as L, nameKey } from './characterLibrarySchema.js';
+import { buildAliasRegistryFromSources, toCanonicalId, aliasOverlapMatch, normalizeBlacklistAliases } from './aliasRegistryCore.js?v=1.4.6';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
+import { CHARACTER_LIMITS as L, nameKey } from './characterLibrarySchema.js?v=1.4.6';
 
 const arr = value => Array.isArray(value) ? value : [];
 const clean = value => typeof value === 'string' ? value.trim() : '';

@@ -1,15 +1,16 @@
-import {establishRiskObservability} from './ambientRiskObservability.js';
-import {captureNarrationSource,narrateIncidentWithLLM,notifyPCEventPopup} from './ambientRiskNarrative.js';
+import * as snapshotStorage from './storage.js?v=1.4.6';
+import {establishRiskObservability} from './ambientRiskObservability.js?v=1.4.6';
+import {captureNarrationSource,narrateIncidentWithLLM,notifyPCEventPopup} from './ambientRiskNarrative.js?v=1.4.6';
 // Host boundary only. Pure evaluator receives narrow projections; native queue
 // owns persistence and guards. No transcript/provider reads or independent save.
-import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.3.92';
-import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js';
-import {getChatData,setChatData,readStoredAmbientRisk,mutateStoredAmbientRisk,readStoredCharacterLibrary,readStoredRiskCommunities} from './storage.js';
-import {projectRiskCharacters,listCharacterProfiles} from './characterLibrary.js';
-import {createControls,normalizeControls,normalizeState} from './ambientRiskSchema.js';
-import {applyIncidentDecision,effectiveRiskControls} from './ambientRiskActions.js';
-import {decideThreat,resolveThreats} from './ambientRiskThreats.js';
-import {elapsed,prepareRiskAdvance,reconfigureRisk,suppressState} from './ambientRiskTimeline.js';
+import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.4.6';
+import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.6';
+import {getChatData,setChatData,readStoredAmbientRisk,mutateStoredAmbientRisk,readStoredCharacterLibrary,readStoredRiskCommunities} from './storage.js?v=1.4.6';
+import {projectRiskCharacters,listCharacterProfiles} from './characterLibrary.js?v=1.4.6';
+import {createControls,normalizeControls,normalizeState} from './ambientRiskSchema.js?v=1.4.6';
+import {applyIncidentDecision,effectiveRiskControls} from './ambientRiskActions.js?v=1.4.6';
+import {decideThreat,resolveThreats} from './ambientRiskThreats.js?v=1.4.6';
+import {elapsed,prepareRiskAdvance,reconfigureRisk,suppressState} from './ambientRiskTimeline.js?v=1.4.6';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pending=s=>Object.values(s).some(x=>x?.pendingDayAdvance||x?.pendingTimeSkip);
 // Same active-ID resolution as getSettingContextProfiles, without importing
@@ -32,7 +33,7 @@ function newSeed(){
 // Public stable view: never expose a new story day with a previous ART cursor.
 export function readAmbientRiskView(chatId){
     const valid=scopeGuard(chatId);
-    if(!valid()||pending(getChatData(chatId,'snapshots')))throw Error('ART story operation or recovery pending.');
+    if(!valid()||(snapshotStorage.hasPendingStorySnapshot?snapshotStorage.hasPendingStorySnapshot(chatId):pending(getChatData(chatId,'snapshots'))))throw Error('ART story operation or recovery pending.');
     const bundle=readStoredAmbientRisk(chatId);
     if(bundle&&bundle.state.cursor!==elapsed(getChatData(chatId,'worldState')))throw Error('ART timeline mismatch.');
     return bundle;
@@ -80,7 +81,7 @@ export function setAmbientRiskRumorDisclosure(chatId,expected,visibility,text,ex
 // on a requested preset deletion so rewind history also retains its policy.
 export function readHistoricalRiskCategoryIds(chatId){
     const ids=new Set();
-    for(const snapshot of Object.values(getChatData(chatId,'snapshots')??{})){
+    for(const snapshot of Object.values(snapshotStorage.getStorySnapshotHeaders?snapshotStorage.getStorySnapshotHeaders(chatId,['ambientRiskStateSnapshot']):getChatData(chatId,'snapshots')??{})){
         const state=snapshot?.ambientRiskStateSnapshot;
         for(const row of [...(Array.isArray(state?.incidents)?state.incidents:[]),...(Array.isArray(state?.threats)?state.threats:[])])if(typeof row.categoryId==='string')ids.add(row.categoryId);
     }
@@ -154,7 +155,7 @@ export async function commitAmbientRiskBoundary(chatId,key,mode,{rollback=false}
     const enriched=new Map();
     let source=null;
     if(risk.controls.llmNarrationEnabled&&valid())try{
-        const [{getSettingContext,getSettingContextProfiles},{getConnectionProfile},{getProfileById,generateWithProfileDetailed}]=await Promise.all([import('./worldState.js'),import('../settings.js'),import('../llm/connections.js')]);
+        const [{getSettingContext,getSettingContextProfiles},{getConnectionProfile},{getProfileById,generateWithProfileDetailed}]=await Promise.all([import('./worldState.js?v=1.4.6'),import('../settings.js?v=1.4.6'),import('../llm/connections.js?v=1.4.6')]);
         if(valid()){
             const readSource=()=>{
                 const activeProfileId=getSettingContextProfiles(chatId).activeProfileId;

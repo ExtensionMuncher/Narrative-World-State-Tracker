@@ -1,5 +1,5 @@
 // Conservative quotation gate. Semantic matching still requires player review.
-import { isNarrativeChatMessage } from './detectedEventValidation.js';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
 const normalize = value => String(value || '').replace(/\s+/g, ' ').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").trim().toLowerCase();
 const uncertain = /\b(?:if|unless|might|may|could|would|perhaps|maybe|probably|hopefully|seems?|appears?|suspects?|assumes?|wishes?|hopes?)\b|\bnot\b|n['’]t\b|\b(?:will|shall)\b/i;
 export function hasExplicitNarrativeEvidence(evidence, recentMessages) {

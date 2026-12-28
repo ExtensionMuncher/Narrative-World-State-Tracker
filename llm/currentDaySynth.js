@@ -9,18 +9,19 @@
 // This transforms raw date/weather data into an atmospheric, narrative block.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
 import {
     getCurrentDay, updateCurrentDay, getForecast,
     getEnabledConditions, getSettingContext, getCalendarConfig
-} from '../data/worldState.js';
-import { getActiveEvents } from '../data/events.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { getComputedSeason } from './dayAdvancement.js';
-import { getSevereWeatherConstraint, getWeatherProfileForecastContext } from '../data/severeWeather.js';
-import { captureRumorReader, protectReplacement } from './rumorReader.js';
-import { dlog } from "../lib/debug.js";
+} from '../data/worldState.js?v=1.4.6';
+import { getActiveEvents } from '../data/events.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { getComputedSeason } from './dayAdvancement.js?v=1.4.6';
+import { getSevereWeatherConstraint, getWeatherProfileForecastContext, captureCurrentObservationContext } from '../data/severeWeather.js?v=1.4.6';
+import { captureRumorReader, protectReplacement } from './rumorReader.js?v=1.4.6';
+import { validateTypedWeather } from '../data/weatherEvidence.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
 
 // ── Internal prompt (NOT user-editable) ───────────────────────────────────
 
@@ -60,13 +61,13 @@ STYLE GUIDANCE:
 - Let the world carry subtext — autumn doesn't just mean "leaves falling," it means something about transience, preparation, the approach of cold
 - Aim for 1-3 sentences per section, dense and evocative rather than long and descriptive`;
 
+const CURRENT_DAY_OBSERVATION_INSTRUCTION = `
+For this response, the JSON format below supersedes the section formatting above. Return one JSON object with season, weatherToday, flora, fauna (and spiritualClimate only when requested), plus weatherObservation: {"precipitation":"unknown","temperature":"unknown","wind":"unknown"}. Keep the descriptive weatherToday prose. The weatherObservation fields describe the ordinary weather you actually establish today, not the forecast, possibilities, past or future. Use exactly these English enum values even if the prose is in another language: precipitation = unknown, dry, rain, heavy_rain, snow, heavy_snow, mixed; temperature = unknown, cold, mild, hot; wind = unknown, calm, windy, strong. Use unknown for any unspecified or uncertain dimension; dry and calm require affirmative evidence of absence of precipitation or wind. Match the prose; do not independently create or resolve a natural hazard. Confirmed hazard authority is supplied separately. No additional fields inside weatherObservation.`;
 const CURRENT_DAY_SPIRITUAL_INSTRUCTION = `
 **Spiritual Climate** — The metaphysical texture of the current moment — what the spiritually sensitive would perceive, without naming any character as perceiving it.`;
 
-export function buildCurrentDaySystemPrompt(spiritualEnabled) {
-    return spiritualEnabled
-        ? `${CURRENT_DAY_SYNTH_PROMPT_BASE}${CURRENT_DAY_SPIRITUAL_INSTRUCTION}`
-        : CURRENT_DAY_SYNTH_PROMPT_BASE;
+export function buildCurrentDaySystemPrompt(spiritualEnabled,observationEnabled=false) {
+    return CURRENT_DAY_SYNTH_PROMPT_BASE+(spiritualEnabled?CURRENT_DAY_SPIRITUAL_INSTRUCTION:'')+(observationEnabled?CURRENT_DAY_OBSERVATION_INSTRUCTION:'');
 }
 
 // ── Synthesize Current Day ────────────────────────────────────────────────
@@ -91,12 +92,14 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
         if (!profile) throw new Error('No Planning LLM connection profile configured.');
 
         const currentDay = getCurrentDay(chatId);
+        const observationContext=captureCurrentObservationContext(chatId,currentDay?.elapsedStoryDays);
         const forecast = getForecast(chatId);
         const todayForecast = forecast.length > 0 ? forecast[0] : null;
         const conditions = options.ignoreConditions ? {} : getEnabledConditions(chatId);
         const spiritualEnabled = Object.prototype.hasOwnProperty.call(conditions, 'spiritual');
         const activeEvents = options.ignoreEvents ? [] : getActiveEvents(chatId);
         const settingContext = getSettingContext(chatId);
+        const calendarInput=JSON.stringify(getCalendarConfig(chatId));
         const todayEvents = options.ignoreEvents ? [] : activeEvents.filter(e => e.tier === 'immediate');
 
         // Compute the system-determined season for this dayCount so the
@@ -109,14 +112,16 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
 
         const reader=captureRumorReader(chatId);
         const messages = [
-            { role: 'system', content: buildCurrentDaySystemPrompt(spiritualEnabled) },
+            { role: 'system', content: buildCurrentDaySystemPrompt(spiritualEnabled,observationContext.enabled===true) },
             { role: 'user', content: userPrompt+reader.prompt(userPrompt) }
         ];
 
         const response = await generateWithProfile(profile, messages, { maxTokens: LLM_TOKEN_BUDGETS.MEDIUM });
-        const inputValid=()=>reader.validate()
+        const inputValid=()=>reader.validate()&&observationContext.validate()
             &&JSON.stringify(getCurrentDay(chatId))===JSON.stringify(currentDay)
             &&JSON.stringify(getForecast(chatId))===JSON.stringify(forecast)
+            &&getSettingContext(chatId)===settingContext&&JSON.stringify(getCalendarConfig(chatId))===calendarInput
+            &&getComputedSeason(chatId)===computedSeason
             &&(options.ignoreConditions||JSON.stringify(getEnabledConditions(chatId))===JSON.stringify(conditions))
             &&(options.ignoreEvents||JSON.stringify(getActiveEvents(chatId))===JSON.stringify(activeEvents));
         if (!inputValid()) {
@@ -127,6 +132,7 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
 
         if (!parsed) throw new Error('Failed to parse Current Day synthesis response.');
 
+        const rawWeather=parsed.weatherToday;
         for(const field of ['season','weatherToday','flora','fauna','spiritualClimate']){
             if(parsed[field])parsed[field]=protectReplacement(reader,parsed[field],currentDay[field]||'');
         }
@@ -135,9 +141,15 @@ export async function synthesizeCurrentDay(chatId, profileOverride, options = {}
         // whatever the LLM wrote — the engine is the authority.
         const finalSeason = computedSeason !== null ? computedSeason : (parsed.season || currentDay.season);
 
+        // A partial or privacy-held response has not replaced the existing
+        // weather. Keep its prior evidence only if it still matches today's
+        // exact active profile and day; never stamp unaccepted text.
+        const acceptedWeather=rawWeather&&rawWeather===parsed.weatherToday;
+        const marker=acceptedWeather?observationContext.make(rawWeather,parsed.weatherObservation??null):observationContext.retain?.(currentDay)??null;
         await updateCurrentDay(chatId, {
             season:          finalSeason,
             weatherToday:    parsed.weatherToday    || currentDay.weatherToday,
+            ...(marker?{hazardWeatherObservation:marker}:currentDay.hazardWeatherObservation?{hazardWeatherObservation:null}:{}),
             flora:           parsed.flora           || currentDay.flora,
             fauna:           parsed.fauna           || currentDay.fauna,
             spiritualClimate: spiritualEnabled ? (parsed.spiritualClimate || currentDay.spiritualClimate) : ''
@@ -282,6 +294,7 @@ export function parseSynthesisResponse(response) {
                 if (value) jsonResult[key] = value;
             }
             if (Object.keys(jsonResult).length > 0) {
+                if(Object.hasOwn(source,'weatherObservation'))jsonResult.weatherObservation=validateTypedWeather(source.weatherObservation);
                 dlog('[NWST CurrentDaySynth] Parsed JSON response successfully.');
                 return jsonResult;
             }

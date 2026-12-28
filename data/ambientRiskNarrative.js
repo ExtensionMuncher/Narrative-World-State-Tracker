@@ -1,5 +1,6 @@
-import {CATEGORY_TYPES,narrativeText} from './ambientRiskSchema.js';
-import {presetEvent} from './ambientRiskPresets.js';
+import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.6';
+import {CATEGORY_TYPES,narrativeText} from './ambientRiskSchema.js?v=1.4.6';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
 
 // The provider supplies framing, not a second event/outcome authority. Enforce
 // a small *format* contract for the English cue requested by our prompts. No
@@ -59,9 +60,9 @@ export function captureNarrationSource(read){
 export async function narrateIncidentWithLLM(r,setting,send,valid){
  if(!valid())return r;
  try{
-  const result=await send([{role:'system',content:'Return only a short setting-appropriate circumstance noun phrase, up to 180 characters (hard limit: 180 characters). For English, begin with a determiner (a, an, the, some) or a scene relation (near, at, during, amid, around, in, on); no complete sentences or finite clauses. Context is optional framing, not a confirmed part of the incident. Do not assert an occurrence, outcome, identity or target. The tracker determines these independently.'},{role:'user',content:JSON.stringify({settingContext:setting.slice(0,6000),category:r.type,severity:r.severity,outcome:r.outcomeClass,scope:r.scope,scenarioHint:r.scenarioHint})}]);
+  const result=await send([{role:'system',content:'Return only a short setting-appropriate circumstance noun phrase, up to 180 characters (hard limit: 180 characters). For English, begin with a determiner (a, an, the, some) or a scene relation (near, at, during, amid, around, in, on); no complete sentences or finite clauses. Context is optional framing, not a confirmed part of the incident. Do not assert an occurrence, outcome, identity or target, or attribute it to weather or a natural hazard. The tracker determines these independently.'},{role:'user',content:JSON.stringify({settingContext:setting.slice(0,6000),category:r.type,severity:r.severity,outcome:r.outcomeClass,scope:r.scope,scenarioHint:r.scenarioHint})}]);
   if(!valid()||result?.error||result?.reasoningExhausted)return r;
-  const cue=circumstanceCue(result.content);
+  const cue=isNaturalHazardOwnedText(result.content)?null:circumstanceCue(result.content);
   return cue?{...r,scenarioHint:cue}:r;
  }catch{return r;}
 }

@@ -1,16 +1,17 @@
+import * as snapshotStorage from './storage.js?v=1.4.6';
 // CL2 host facade: all mutations use the native storage queue. No scanner,
 // UI, provider, or prompt integration.
-import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from './storage.js';
-import { projectLegacyIdentitySources, seedLegacyCharacterBundle, reconcileExplicitIdentityOwnership, reconcileCommunityAdmissionUpgrade, rewindCharacterBundle } from './characterLibraryPersistence.js';
+import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from './storage.js?v=1.4.6';
+import { projectLegacyIdentitySources, seedLegacyCharacterBundle, reconcileExplicitIdentityOwnership, reconcileCommunityAdmissionUpgrade, rewindCharacterBundle } from './characterLibraryPersistence.js?v=1.4.6';
 import { normalizeCharacterLibrary, getCharacterProfile, listCharacterProfiles, suppressCharacterAutomaticAlias,
-    restoreCharacterAutomaticAlias } from './characterLibrary.js';
-import { upgradeCommunityMembership, maintainCommunityIdentities } from './communityMembership.js';
-import { planLegacyAliasSuppression } from './characterLibraryAliases.js';
-import { nameKey, invalid } from './characterLibrarySchema.js';
-import { aliasOverlapMatch, toCanonicalId } from './aliasRegistryCore.js';
-import { isNarrativeChatMessage } from '../llm/detectedEventValidation.js';
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js';
-import { isChatScopeActive, chatScopeKey } from '../utils.js?v=1.3.92';
+    restoreCharacterAutomaticAlias } from './characterLibrary.js?v=1.4.6';
+import { upgradeCommunityMembership, maintainCommunityIdentities } from './communityMembership.js?v=1.4.6';
+import { planLegacyAliasSuppression } from './characterLibraryAliases.js?v=1.4.6';
+import { nameKey, invalid } from './characterLibrarySchema.js?v=1.4.6';
+import { aliasOverlapMatch, toCanonicalId } from './aliasRegistryCore.js?v=1.4.6';
+import { isNarrativeChatMessage } from '../llm/detectedEventValidation.js?v=1.4.6';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
+import { isChatScopeActive, chatScopeKey } from '../utils.js?v=1.4.6';
 
 function currentNarrativeCount(){
     try{const chat=SillyTavern.getContext().chat;if(Array.isArray(chat))return chat.filter(isNarrativeChatMessage).length;}catch{}
@@ -30,7 +31,7 @@ export function getStoredCharacterLibrary(chatId){
 }
 export function migrateCharacterLibrary(chatId,validate=null){
     const guard=editGuard(chatId,validate);
-    const pending=()=>Object.values(getChatData(chatId,'snapshots')??{}).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip);
+    const pending=()=>(snapshotStorage.hasPendingStorySnapshot?snapshotStorage.hasPendingStorySnapshot(chatId):Object.values(getChatData(chatId,'snapshots')??{}).some(s=>s?.pendingDayAdvance||s?.pendingTimeSkip));
     const migrationGuard=()=>{
         if(!guard())return false;
         if(pending())throw new Error('Character Library initialization is waiting for pending day advancement or time-skip recovery. Finish recovery before retrying.');

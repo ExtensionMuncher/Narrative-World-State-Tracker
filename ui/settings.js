@@ -26,32 +26,32 @@ import {
     getScoringWeights, setScoringWeight, setSecretsConfigValue,
     getHiddenIntentionsConfig, setHiddenIntentionsConfigValue,
     exportAll, importAll
-} from '../settings.js';
+} from '../settings.js?v=1.4.6';
 
-import { getSettingContext, saveSettingContext, getSettingContextProfiles, saveSettingContextProfiles, createSettingContextProfile, setActiveSettingContextProfile, deleteSettingContextProfile, getWorldState, saveWorldState, getSeasonConfig, saveSeasonConfig, getCalendarConfig, saveCalendarConfig, getCurrentDay, updateCurrentDay, getStartDate, saveStartDate, getEraPin, saveEraPin } from '../data/worldState.js';
-import { enabledMoonSlots } from '../lib/moonIdentity.js';
-import { getMoonConfig, saveMoonConfig, updateMoonConfig, getMoonPhenomenonOverrides, saveMoonPhenomenonOverrides, MOON_OVERRIDE_PHENOMENA } from '../data/moons.js';
-import { parseUserDate, parseDisplayDate, parseCurrentCalendarDate, daysBetweenCalendarDates, computeDeterministicDate, advanceCurrentCalendarDate, extractYearFromText, dateFromDayCount, dayOfYearFor, monthLengthsFor, gregorianWeekdayIndex, ordinalSuffix, formatYear, monthNamesFor, yearLengthFor, calendarMonthLayoutFor, calendarDateForBaseMonthDay, calendarMonthInfoForDate, isLunisolarCalendar } from '../lib/calendarMath.js';
-import { SPECIAL_DAY_CATEGORIES } from '../data/specialDays.js';
+import { getSettingContext, saveSettingContext, getSettingContextProfiles, saveSettingContextProfiles, createSettingContextProfile, setActiveSettingContextProfile, deleteSettingContextProfile, getWorldState, saveWorldState, getSeasonConfig, saveSeasonConfig, getCalendarConfig, saveCalendarConfig, getCurrentDay, updateCurrentDay, getStartDate, saveStartDate, getEraPin, saveEraPin } from '../data/worldState.js?v=1.4.6';
+import { enabledMoonSlots } from '../lib/moonIdentity.js?v=1.4.6';
+import { getMoonConfig, saveMoonConfig, updateMoonConfig, getMoonPhenomenonOverrides, saveMoonPhenomenonOverrides, MOON_OVERRIDE_PHENOMENA } from '../data/moons.js?v=1.4.6';
+import { parseUserDate, parseDisplayDate, parseCurrentCalendarDate, daysBetweenCalendarDates, computeDeterministicDate, advanceCurrentCalendarDate, extractYearFromText, dateFromDayCount, dayOfYearFor, monthLengthsFor, gregorianWeekdayIndex, ordinalSuffix, formatYear, monthNamesFor, yearLengthFor, calendarMonthLayoutFor, calendarDateForBaseMonthDay, calendarMonthInfoForDate, isLunisolarCalendar } from '../lib/calendarMath.js?v=1.4.6';
+import { SPECIAL_DAY_CATEGORIES } from '../data/specialDays.js?v=1.4.6';
 import {
     NAGER_HOLIDAY_TYPES,
     ensureNagerHolidayCacheForCurrentWindow,
     getNagerSubdivisionOptions,
     getNagerCacheStatus,
     isNagerDateAvailable
-} from '../data/nagerDate.js';
-import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js';
+} from '../data/nagerDate.js?v=1.4.6';
+import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js?v=1.4.6';
 import { download } from '../../../../utils.js';
-import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData } from '../data/storage.js';
-import { runBatchScan } from '../llm/batchScan.js?v=1.3.92';
-import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js';
-import { rebaseElapsedStoryDays, preflightElapsedStoryRebase } from '../data/timeMigration.js';
-import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile, setActiveWeatherProfile, deleteWeatherProfile, makeDefaultWeatherProfile, upsertWeatherProfile, profileSummary, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS, normalizeRegionalHazards } from '../data/severeWeather.js';
-import { analyzeSettingContextToWeatherProfile, analyzeRegionalHazardsForProfiles } from '../llm/weatherProfile.js';
-import { getContextSnapshots, getContextSnapshot, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js';
-import { populateNarrationProfileSelect, syncNarrationProfileSelects } from './ambientRiskConnection.js';
-import { dlog } from '../lib/debug.js';
-import { startLongOperationToast } from '../utils.js?v=1.3.92';
+import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData, captureWeatherWriteGuard, captureContextSnapshotView } from '../data/storage.js?v=1.4.6';
+import { runBatchScan } from '../llm/batchScan.js?v=1.4.6';
+import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js?v=1.4.6';
+import { rebaseElapsedStoryDays, preflightElapsedStoryRebase } from '../data/timeMigration.js?v=1.4.6';
+import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile } from '../data/severeWeather.js?v=1.4.6';
+import { weatherSettingsMarkup, renderWeatherProfileUI, wireWeatherSettings } from './weatherSettings.js?v=1.4.6';
+import { getContextSnapshots, getContextSnapshot, restoreContextUndoWeather, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js?v=1.4.6';
+import { refreshNarrationNoThink } from './ambientRiskConnection.js?v=1.4.6';
+import { dlog } from '../lib/debug.js?v=1.4.6';
+import { startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
 
 // ── Build the Settings tab HTML ───────────────────────────────────────────
 
@@ -112,11 +112,6 @@ export function buildSettingsTab() {
                     </div>
                     <select id="nwst-setting-hiddenIntentionsLLM" style="margin-bottom:12px"></select>
 
-                    <div style="font-size:12px;color:#ccc;margin-top:4px;margin-bottom:4px">
-                        <strong>ART Narration Override</strong> — optional connection profile for Ambient Risk Tracker LLM narration (when enabled in ART settings). Defaults to the Planning profile.
-                    </div>
-                    <select id="nwst-setting-ambientRiskNarrationLLM" style="margin-bottom:12px"></select>
-
                     <!-- No-think (per connection profile) -->
                     <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#888;margin-bottom:4px">No-think (per profile)</div>
                     <div style="font-size:11px;color:#999;margin-bottom:8px;line-height:1.4">
@@ -134,12 +129,9 @@ export function buildSettingsTab() {
                     <!-- Output Density Mode -->
                     <div style="font-size:12px;color:#666;margin-bottom:4px">Output density</div>
                     <div style="font-size:11px;color:#999;margin-bottom:6px;line-height:1.4">
-                        Controls how much text is injected into the main prompt on every message.
-                        <strong>Token-Budget</strong> is extremely lean — structured labels, no prose.
-                        <strong>Combined</strong> balances quality and token cost (recommended for most users).
-                        <strong>Atmospheric</strong> is full narrative prose — what you currently have.
+                        Temporarily disabled until the Output Density revamp is finished. Combined is enforced.
                     </div>
-                    <select id="nwst-setting-densityMode" style="width:100%">
+                    <select id="nwst-setting-densityMode" style="width:100%" disabled aria-disabled="true">
                         <option value="token-budget">Token-Budget — lean labels only (~120-300 tokens/msg)</option>
                         <option value="combined" selected>Combined — balanced prose (~300-600 tokens/msg)</option>
                         <option value="atmospheric">Atmospheric — full narrative (~600-1,400 tokens/msg)</option>
@@ -243,57 +235,7 @@ export function buildSettingsTab() {
                 <span class="nwst-accordion-arrow">▶</span>
             </div>
             <div class="nwst-accordion-body" id="nwst-accordion-severe-weather">
-                <div class="nwst-card">
-                    <div style="font-size:12px;color:#666;margin-bottom:10px;line-height:1.5">
-                        Deterministic severe-weather RNG weighted by the active profile's climate, terrain, characteristics, Regional Hazards, and current season. The RNG decides the system; the Day Advancement LLM only renders that decision into the 7-day forecast. <strong>Weather Profiles are saved per-chat and switched manually.</strong>
-                    </div>
-                    <div class="nwst-setting-row" style="margin-bottom:10px">
-                        <div><div class="nwst-setting-label">Enable Severe Weather</div><div class="nwst-setting-sub">Roll only on story-day advancement. Regenerating the forecast never rerolls weather.</div></div>
-                        <label class="nwst-toggle"><input type="checkbox" id="nwst-weather-enabled"><span class="nwst-slider"></span></label>
-                    </div>
-                    <div style="font-size:12px;color:#666;margin-bottom:4px">Active Weather Profile</div>
-                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-                        <select id="nwst-weather-profile-select" style="flex:1;min-width:120px"></select>
-                        <button type="button" class="menu_button nwst-btn" id="nwst-weather-new-profile">+ New</button>
-                    </div>
-                    <div class="nwst-btn-row" style="margin-bottom:10px">
-                        <button type="button" class="menu_button nwst-btn" id="nwst-weather-analyze-setting">Analyze Setting Context</button>
-                        <button type="button" class="menu_button nwst-btn" id="nwst-weather-duplicate-profile">Duplicate</button>
-                        <button type="button" class="menu_button nwst-btn-danger" id="nwst-weather-delete-profile">Delete</button>
-                    </div>
-                    <div id="nwst-weather-profile-editor" style="display:none;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd);padding-top:10px">
-                        <div style="display:flex;gap:8px;margin-bottom:8px">
-                            <div style="flex:1"><div class="nwst-setting-label">Name</div><input id="nwst-weather-name" type="text"></div>
-                            <div style="width:135px"><div class="nwst-setting-label">Frequency</div><select id="nwst-weather-frequency"><option value="rare">Rare</option><option value="occasional">Occasional</option><option value="active">Active</option></select></div>
-                        </div>
-                        <div class="nwst-setting-label">Climate tags</div>
-                        <input id="nwst-weather-climate" type="text" placeholder="temperate, humid, subtropical" style="margin-bottom:8px">
-                        <div class="nwst-setting-label">Terrain tags</div>
-                        <input id="nwst-weather-terrain" type="text" placeholder="urban, mountainous, forested, coastal" style="margin-bottom:8px">
-                        <div class="nwst-setting-label">Characteristics</div>
-                        <input id="nwst-weather-characteristics" type="text" placeholder="harsh winters, humid summers, rainy season" style="margin-bottom:8px">
-                        <div class="nwst-setting-label">Notes</div>
-                        <textarea id="nwst-weather-notes" rows="2" placeholder="Weather-relevant notes for this region/profile"></textarea>
-                        <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd)">
-                            <div class="nwst-setting-label">Regional Hazards</div>
-                            <div class="nwst-setting-sub" style="margin-bottom:8px">Location-specific likelihood modifiers layered on top of climate, terrain, season, and overall frequency. <strong>Neutral</strong> applies no extra adjustment.</div>
-                            <div id="nwst-weather-regional-hazards"></div>
-                            <div class="nwst-btn-row" style="margin-top:8px"><button type="button" class="menu_button nwst-btn" id="nwst-weather-analyze-hazards">Analyze Active Profile Hazards</button></div>
-                        </div>
-                        <div class="nwst-btn-row" style="margin-top:8px"><button type="button" class="menu_button nwst-btn" id="nwst-weather-save-profile">Save Weather Profile</button></div>
-                    </div>
-                    <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd)">
-                        <div class="nwst-setting-row" style="margin-bottom:8px"><div><div class="nwst-setting-label">Affect 7-Day Forecast</div></div><label class="nwst-toggle"><input type="checkbox" id="nwst-weather-affect-forecast"><span class="nwst-slider"></span></label></div>
-                        <div class="nwst-setting-row"><div><div class="nwst-setting-label">Show current system on Home</div></div><label class="nwst-toggle"><input type="checkbox" id="nwst-weather-show-home"><span class="nwst-slider"></span></label></div>
-                    </div>
-                    <div id="nwst-weather-current-system" style="margin-top:10px;font-size:11px;color:#888"></div>
-                    <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd)">
-                        <div class="nwst-setting-label">Weather Overrides</div>
-                        <div class="nwst-setting-sub" style="margin-bottom:8px">Profile-specific manual events. Overrides can ignore climate/season rules because sometimes meteorology deserves to lose.</div>
-                        <div id="nwst-weather-overrides-list"></div>
-                        <div class="nwst-btn-row" style="margin-top:6px"><button type="button" class="menu_button nwst-btn" id="nwst-weather-add-override">+ Add Override</button><button type="button" class="menu_button nwst-btn" id="nwst-weather-clear-system">Clear Generated Weather</button></div>
-                    </div>
-                </div>
+                ${weatherSettingsMarkup()}
             </div>
         </div>
 
@@ -749,7 +691,7 @@ export function buildSettingsTab() {
                     <div class="nwst-setting-row">
                         <div>
                             <div class="nwst-setting-label">Snapshot retention limit</div>
-                            <div class="nwst-setting-sub">Target maximum for stored snapshots per chat. Oldest regular snapshots are pruned first. Batch-scan and pre-time-skip landmark snapshots are protected and are never pruned, so the total can exceed this limit if protected landmarks alone exceed it.</div>
+                            <div class="nwst-setting-sub">Target maximum for stored snapshots per chat. Oldest regular snapshots are pruned first. The newest initialization landmark and up to five pre-time-skip landmarks are retained; protected landmarks can exceed a smaller target.</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
                             <input type="number" id="nwst-setting-maxSnapshotCount" value="30" min="1" max="200" style="width:52px;text-align:center">
@@ -1079,7 +1021,7 @@ export function buildSettingsTab() {
                     <button class="menu_button nwst-btn" id="nwst-debug-backfill-anchors" title="Generate trigger anchors for secrets that don't have them yet (one Planning LLM call per secret)">🏷️ Generate missing anchors</button>
                     <button class="menu_button nwst-btn" id="nwst-debug-reconcile-event-tiers" title="Immediately recalculate every dated or timer-anchored active event against Current Day, move it to the correct rolling horizon, and sort each tier chronologically. No API calls.">🗓️ Reconcile Event Tiers</button>
                     <button class="menu_button nwst-btn" id="nwst-debug-assign-weather-profile" title="Use the Planning LLM to analyze the active Setting Context and create + activate a new Weather Profile for this chat.">🌦️ Assign Weather Profile</button>
-                    <button class="menu_button nwst-btn" id="nwst-debug-backfill-weather-hazards" title="Use one Planning LLM call to classify Regional Hazards for every existing Weather Profile in this chat. Preserves climate, terrain, notes, overrides, active systems, and history.">🌐 Backfill Regional Hazards</button>
+                    <button class="menu_button nwst-btn" id="nwst-debug-backfill-weather-hazards" title="Reconcile only missing or explicitly invalidated assessments in existing Weather Profiles. Complete profiles use no LLM requests.">Backfill Regional Hazards</button>
                 </div>
                 <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd)">
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
@@ -1088,6 +1030,8 @@ export function buildSettingsTab() {
                     </div>
                     <div class="nwst-setting-sub" style="margin-bottom:8px">Manual Setting Context and Weather Profile undo history. Kept completely separate from Previous Day snapshots and never used by story-date rewind.</div>
                     <div id="nwst-context-snapshot-list"></div>
+                    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"><button type="button" class="menu_button nwst-btn" id="nwst-debug-storage-sizes">Storage sizes</button><label class="checkbox_label"><input type="checkbox" id="nwst-debug-storage-logical"> Include expanded history (may be slow)</label></div>
+                    <pre id="nwst-debug-storage-result" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto"></pre>
                 </div>
                 <div style="margin-top:10px;padding-top:10px;border-top:0.5px solid var(--SmartThemeBorderColor,#ddd)">
                     <div class="nwst-setting-label" style="margin-bottom:4px">Adjust Secret Priority</div>
@@ -1676,7 +1620,7 @@ async function commitSpecialDay(entry) {
     if (idx >= 0) config.specialDays[idx] = entry; else config.specialDays.push(entry);
     await saveCalendarConfig(chatId, config);
     try {
-        const { materializeSpecialDays } = await import('../data/specialDays.js');
+        const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.6');
         const created = await materializeSpecialDays(chatId);
         if (created > 0) {
             nwstToast(`Special day saved — ${created} event(s) surfaced in the Events tab.`, 'success');
@@ -1899,7 +1843,7 @@ async function renderAliasList() {
     const container = document.getElementById('nwst-alias-list');
     if (!container) return;
     try {
-        const aliasModule = await import('../data/aliasRegistry.js');
+        const aliasModule = await import('../data/aliasRegistry.js?v=1.4.6');
         const chatId = getChatId();
         const groups = aliasModule.getManualAliases(chatId);
         const blacklistedGroups = aliasModule.getAutoAliasBlacklist(chatId);
@@ -2059,167 +2003,6 @@ function renderSettingContextProfileUI() {
     if (textarea) textarea.value = active?.content || getSettingContext(chatId) || '';
 }
 
-function weatherEventOptions(selected = '') {
-    const opts = Object.entries(WEATHER_EVENT_DEFS).map(([id, def]) =>
-        `<option value="${id}" ${id === selected ? 'selected' : ''}>${escapeHtmlLocal(def.icon + ' ' + def.label)}</option>`
-    );
-    opts.push(`<option value="custom" ${selected === 'custom' ? 'selected' : ''}>⚠️ Custom</option>`);
-    return opts.join('');
-}
-
-
-function regionalHazardLevelOptions(selected = 'neutral') {
-    return Object.entries(REGIONAL_HAZARD_LEVELS).map(([value, meta]) =>
-        `<option value="${value}" ${value === selected ? 'selected' : ''}>${escapeHtmlLocal(meta.label)}</option>`
-    ).join('');
-}
-
-function renderRegionalHazards(profile) {
-    const container = document.getElementById('nwst-weather-regional-hazards');
-    if (!container) return;
-    if (!profile) {
-        container.innerHTML = '<div class="nwst-setting-sub">Select or create a Weather Profile first.</div>';
-        return;
-    }
-    const hazards = normalizeRegionalHazards(profile.regionalHazards);
-    container.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px">${Object.entries(WEATHER_EVENT_DEFS).map(([eventId, def]) => `
-        <label style="display:flex;align-items:center;gap:7px;padding:6px 7px;border:0.5px solid var(--SmartThemeBorderColor,#444);border-radius:6px;background:var(--dark1,rgba(0,0,0,0.04))">
-            <span style="flex:1;font-size:11px;line-height:1.25">${escapeHtmlLocal(def.icon + ' ' + def.label)}</span>
-            <select class="nwst-weather-hazard-level" data-event-id="${escapeHtmlLocal(eventId)}" style="width:98px;font-size:11px;padding:3px 5px">${regionalHazardLevelOptions(hazards[eventId])}</select>
-        </label>`).join('')}</div>`;
-}
-
-function collectRegionalHazardsIntoProfile(profile) {
-    if (!profile) return;
-    const current = normalizeRegionalHazards(profile.regionalHazards);
-    document.querySelectorAll('.nwst-weather-hazard-level').forEach(select => {
-        const eventId = String(select.dataset.eventId || '');
-        if (Object.prototype.hasOwnProperty.call(current, eventId)) current[eventId] = select.value || 'neutral';
-    });
-    profile.regionalHazards = normalizeRegionalHazards(current);
-    profile.regionalHazardsSource = 'manual';
-    profile.regionalHazardsUpdatedAt = Date.now();
-}
-
-function renderWeatherOverrides(profile) {
-    const container = document.getElementById('nwst-weather-overrides-list');
-    if (!container) return;
-    if (!profile) {
-        container.innerHTML = '<div class="nwst-setting-sub">Select or create a Weather Profile first.</div>';
-        return;
-    }
-    const todayElapsed = getCurrentDay(getChatId())?.elapsedStoryDays || 0;
-    const overrides = Array.isArray(profile.overrides) ? profile.overrides : [];
-    if (overrides.length === 0) {
-        container.innerHTML = '<div class="nwst-setting-sub">No overrides for this profile.</div>';
-        return;
-    }
-    container.innerHTML = overrides.map((o, idx) => {
-        const startsIn = Math.max(0, Number(o.startElapsedDay ?? todayElapsed) - todayElapsed);
-        const durationDays = Math.max(1, Number(o.durationDays || Math.ceil((o.durationHours || 24) / 24)));
-        return `<div class="nwst-card nwst-weather-override-row" data-index="${idx}" data-start-elapsed="${Number(o.startElapsedDay ?? todayElapsed)}" style="margin-bottom:6px;padding:8px">
-            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
-                <select class="nwst-weather-ov-type" style="flex:1">${weatherEventOptions(o.type || 'severe_thunderstorm')}</select>
-                <select class="nwst-weather-ov-severity" style="width:100px">
-                    <option value="moderate" ${o.severity==='moderate'?'selected':''}>Moderate</option>
-                    <option value="severe" ${o.severity==='severe'?'selected':''}>Severe</option>
-                    <option value="extreme" ${o.severity==='extreme'?'selected':''}>Extreme</option>
-                </select>
-                <button type="button" class="menu_button nwst-btn-danger nwst-weather-ov-remove" style="padding:2px 7px">×</button>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:11px">
-                <span>Starts in</span><input class="nwst-weather-ov-start" type="number" min="0" value="${startsIn}" style="width:52px;text-align:center"><span>days</span>
-                <span>Duration</span><input class="nwst-weather-ov-duration" type="number" min="1" max="30" value="${durationDays}" style="width:52px;text-align:center"><span>days</span>
-                <select class="nwst-weather-ov-time" style="width:105px"><option ${o.timeOfDay==='morning'?'selected':''}>morning</option><option ${o.timeOfDay==='afternoon'?'selected':''}>afternoon</option><option ${o.timeOfDay==='evening'?'selected':''}>evening</option><option ${o.timeOfDay==='overnight'?'selected':''}>overnight</option><option ${!o.timeOfDay||o.timeOfDay==='all day'?'selected':''}>all day</option></select>
-            </div>
-            <input class="nwst-weather-ov-name" type="text" value="${escapeHtmlLocal(o.customName || '')}" placeholder="Custom name (optional)" style="margin-bottom:5px">
-            <textarea class="nwst-weather-ov-desc" rows="2" placeholder="Optional hard-constraint notes">${escapeHtmlLocal(o.description || '')}</textarea>
-        </div>`;
-    }).join('');
-
-    container.querySelectorAll('.nwst-weather-ov-remove').forEach(btn => {
-        btn.onclick = async () => {
-            const row = btn.closest('.nwst-weather-override-row');
-            const idx = Number(row?.dataset?.index);
-            const state = getWeatherProfilesState(getChatId());
-            const active = state.profiles.find(p => p.id === state.activeProfileId);
-            if (!active || !Number.isInteger(idx)) return;
-            active.overrides.splice(idx, 1);
-            await saveWeatherProfilesState(getChatId(), state);
-            renderWeatherProfileUI();
-        };
-    });
-}
-
-async function collectWeatherOverridesIntoState(state) {
-    const active = state.profiles.find(p => p.id === state.activeProfileId);
-    if (!active) return;
-    const todayElapsed = getCurrentDay(getChatId())?.elapsedStoryDays || 0;
-    const rows = [...document.querySelectorAll('.nwst-weather-override-row')];
-    active.overrides = rows.map((row, idx) => {
-        const type = row.querySelector('.nwst-weather-ov-type')?.value || 'severe_thunderstorm';
-        const startsIn = Math.max(0, parseInt(row.querySelector('.nwst-weather-ov-start')?.value || '0', 10) || 0);
-        const durationDays = Math.max(1, parseInt(row.querySelector('.nwst-weather-ov-duration')?.value || '1', 10) || 1);
-        const originalStart = Number(row.dataset.startElapsed);
-        const startElapsedDay = Number.isFinite(originalStart) && originalStart <= todayElapsed && startsIn === 0
-            ? originalStart
-            : todayElapsed + startsIn;
-        return {
-            id: active.overrides?.[idx]?.id || `weather_override_${Date.now()}_${idx}`,
-            enabled: true,
-            type,
-            severity: row.querySelector('.nwst-weather-ov-severity')?.value || 'severe',
-            startElapsedDay,
-            durationDays,
-            durationHours: durationDays * 24,
-            recoveryDays: 0,
-            timeOfDay: row.querySelector('.nwst-weather-ov-time')?.value || 'all day',
-            customName: row.querySelector('.nwst-weather-ov-name')?.value?.trim() || '',
-            description: row.querySelector('.nwst-weather-ov-desc')?.value?.trim() || ''
-        };
-    });
-}
-
-function renderWeatherProfileUI() {
-    const chatId = getChatId();
-    if (!chatId) return;
-    const state = getWeatherProfilesState(chatId);
-    const select = document.getElementById('nwst-weather-profile-select');
-    const editor = document.getElementById('nwst-weather-profile-editor');
-    if (select) {
-        select.innerHTML = state.profiles.length
-            ? state.profiles.map(p => `<option value="${escapeHtmlLocal(p.id)}">${escapeHtmlLocal(p.name)}</option>`).join('')
-            : '<option value="">No Weather Profiles</option>';
-        select.value = state.activeProfileId || '';
-    }
-    const enabled = document.getElementById('nwst-weather-enabled');
-    const affect = document.getElementById('nwst-weather-affect-forecast');
-    const showHome = document.getElementById('nwst-weather-show-home');
-    if (enabled) enabled.checked = state.enabled === true;
-    if (affect) affect.checked = state.affectForecast !== false;
-    if (showHome) showHome.checked = state.showOnHome !== false;
-
-    const p = state.profiles.find(x => x.id === state.activeProfileId) || null;
-    if (editor) editor.style.display = p ? 'block' : 'none';
-    if (p) {
-        const byId = id => document.getElementById(id);
-        if (byId('nwst-weather-name')) byId('nwst-weather-name').value = p.name || '';
-        if (byId('nwst-weather-frequency')) byId('nwst-weather-frequency').value = p.frequency || 'occasional';
-        if (byId('nwst-weather-climate')) byId('nwst-weather-climate').value = (p.climate || []).join(', ');
-        if (byId('nwst-weather-terrain')) byId('nwst-weather-terrain').value = (p.terrain || []).join(', ');
-        if (byId('nwst-weather-characteristics')) byId('nwst-weather-characteristics').value = (p.characteristics || []).join(', ');
-        if (byId('nwst-weather-notes')) byId('nwst-weather-notes').value = p.notes || '';
-    }
-    const status = document.getElementById('nwst-weather-current-system');
-    if (status) {
-        if (!p) status.textContent = 'No active Weather Profile.';
-        else if (!p.activeSystem) status.textContent = `Profile: ${p.name} — ${profileSummary(p) || 'no climate/terrain tags yet'} · no severe weather active.`;
-        else status.textContent = `Profile: ${p.name} · ${p.activeSystem.icon || '⚠️'} ${p.activeSystem.severity} ${p.activeSystem.label}`;
-    }
-    renderRegionalHazards(p);
-    renderWeatherOverrides(p);
-}
-
 function populateSettingsUI() {
     // Connection profile dropdowns
     populateConnectionProfileDropdowns();
@@ -2305,7 +2088,7 @@ function populateSettingsUI() {
     renderAliasList();
 
     const densitySelect = document.getElementById('nwst-setting-densityMode');
-    if (densitySelect) densitySelect.value = getDensityMode() || 'combined';
+    if (densitySelect) { densitySelect.value = 'combined'; densitySelect.disabled = true; }
     setCheckbox('nwst-setting-injectCurrentDay', inj.injectCurrentDay);
     setCheckbox('nwst-setting-injectEvents', inj.injectEvents);
     setCheckbox('nwst-setting-injectWorldConditions', inj.injectWorldConditions);
@@ -2556,7 +2339,7 @@ async function collectAndSaveMoonOverrides() {
 
 async function refreshMoonStripsAfterConfigChange() {
     try {
-        const { regenerateMoonPhasesOnly } = await import('../llm/dayAdvancement.js');
+        const { regenerateMoonPhasesOnly } = await import('../llm/dayAdvancement.js?v=1.4.6');
         await regenerateMoonPhasesOnly();
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
     } catch (e) {
@@ -2576,8 +2359,7 @@ function populateConnectionProfileDropdowns() {
         { id: 'nwst-setting-dayAdvancementLLM', profileKey: 'dayAdvancementLLM' },
         { id: 'nwst-setting-narrativeConsistencyLLM', profileKey: 'narrativeConsistencyLLM' },
         { id: 'nwst-setting-secretsSidecarLLM', profileKey: 'secretsSidecarLLM' },
-        { id: 'nwst-setting-hiddenIntentionsLLM', profileKey: 'hiddenIntentionsLLM', allowPlanningInheritance: true },
-        { id: 'nwst-setting-ambientRiskNarrationLLM', profileKey: 'ambientRiskNarrationLLM', allowPlanningInheritance: true }
+        { id: 'nwst-setting-hiddenIntentionsLLM', profileKey: 'hiddenIntentionsLLM', allowPlanningInheritance: true }
     ];
 
     // Get connection profiles from ST's connection manager
@@ -2595,7 +2377,6 @@ function populateConnectionProfileDropdowns() {
     for (const dd of dropdowns) {
         const select = document.getElementById(dd.id);
         if (!select) continue;
-        if (dd.profileKey === 'ambientRiskNarrationLLM') { populateNarrationProfileSelect(select); continue; }
 
         // Clear and add default option
         select.innerHTML = dd.allowPlanningInheritance
@@ -2630,7 +2411,6 @@ function renderNoThinkRows() {
         narrativeConsistencyLLM: 'Narrative consistency',
         secretsSidecarLLM: 'Secrets sidecar',
         hiddenIntentionsLLM: 'Hidden intentions',
-        ambientRiskNarrationLLM: 'ART narration',
     };
     const conns = getConnectionProfiles() || {};
     const softMap = (getSetting('noThinkProfiles') && typeof getSetting('noThinkProfiles') === 'object') ? getSetting('noThinkProfiles') : {};
@@ -2639,7 +2419,7 @@ function renderNoThinkRows() {
     container.innerHTML = '';
     for (const roleKey of Object.keys(roleLabels)) {
         const configuredPid = conns[roleKey] || '';
-        const pid = ((roleKey === 'hiddenIntentionsLLM' && configuredPid === '__planning__') || (roleKey === 'ambientRiskNarrationLLM' && (!configuredPid || configuredPid === '__planning__'))) ? (conns.planningLLM || '') : configuredPid;
+        const pid = (roleKey === 'hiddenIntentionsLLM' && configuredPid === '__planning__') ? (conns.planningLLM || '') : configuredPid;
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;align-items:center;gap:14px;padding:5px 0;border-bottom:0.5px solid #2a2a2a';
         const label = pid ? roleLabels[roleKey] : `${roleLabels[roleKey]} <span style="color:#a66">(no profile)</span>`;
@@ -2655,14 +2435,18 @@ function renderNoThinkRows() {
             const m = (getSetting('noThinkProfiles') && typeof getSetting('noThinkProfiles') === 'object') ? getSetting('noThinkProfiles') : {};
             if (soft.checked) m[pid] = true; else delete m[pid];
             setSetting('noThinkProfiles', m);
+            renderNoThinkRows();
         });
         if (hard) hard.addEventListener('change', () => {
             const m = (getSetting('noThinkHardProfiles') && typeof getSetting('noThinkHardProfiles') === 'object') ? getSetting('noThinkHardProfiles') : {};
             if (hard.checked) m[pid] = true; else delete m[pid];
             setSetting('noThinkHardProfiles', m);
+            renderNoThinkRows();
         });
         container.appendChild(row);
     }
+    container.nwstRefreshNoThink = renderNoThinkRows;
+    refreshNarrationNoThink();
 }
 
 
@@ -2711,19 +2495,20 @@ async function recordSettingProfileChangeSnapshot(beforeLibrary, afterLibrary, a
     return snap;
 }
 
-async function recordWeatherProfileChangeSnapshot(beforeState, afterState, action = 'Weather Profile') {
+async function recordWeatherProfileChangeSnapshot(beforeState, afterState, action = 'Weather Profile', scope = captureChatScope()) {
+    if(!isChatScopeActive(scope))return null;
     const beforeId = beforeState?.activeProfileId || null;
     const afterId = afterState?.activeProfileId || null;
     if (beforeId === afterId) return null;
     const beforeName = activeWeatherName(beforeState);
     const afterName = activeWeatherName(afterState);
-    const snap = await saveContextSnapshot(getChatId(), {
+    const snap = await saveContextSnapshot(scope.chatId, {
         type: 'weather_profile_change',
         label: `${action}: ${beforeName} → ${afterName}`,
         details: 'Weather Profile selection/library change only; no story-date snapshot was created.',
-        payload: { weatherProfilesSnapshot: cloneForContextSnapshot(beforeState) }
+        payload: { weatherProfilesSnapshot: beforeState }
     });
-    renderContextSnapshotsList();
+    if(isChatScopeActive(scope))renderContextSnapshotsList();
     return snap;
 }
 
@@ -2743,7 +2528,7 @@ async function capturePreSettingRefreshSnapshot(options = {}) {
         settingContextProfilesSnapshot: normalizedSettingLibraryForSnapshot(
             options.previousSettingLibrary || currentSettingLibrary
         ),
-        weatherProfilesSnapshot: cloneForContextSnapshot(getWeatherProfilesState(chatId))
+        weatherProfilesSnapshot: getWeatherProfilesState(chatId)
     };
 
     const ws = getWorldState(chatId);
@@ -2763,7 +2548,7 @@ async function capturePreSettingRefreshSnapshot(options = {}) {
         payload.conditionsSnapshot = cloneForContextSnapshot(ws?.conditions || {});
     }
     if (replaceWorldEvents) {
-        const eventsModule = await import('../data/events.js');
+        const eventsModule = await import('../data/events.js?v=1.4.6');
         if (!isActiveSettingsChat(chatId)) return null;
         payload.eventsSnapshot = cloneForContextSnapshot(eventsModule.getAllEvents(chatId) || []);
         payload.pendingEventsSnapshot = cloneForContextSnapshot(getChatData(chatId, 'pendingEvents') || []);
@@ -2790,8 +2575,9 @@ async function capturePreSettingRefreshSnapshot(options = {}) {
 }
 
 async function restoreContextProfileSnapshot(snapshotId) {
-    const chatId = getChatId();
-    const snapshot = getContextSnapshot(chatId, snapshotId);
+    const scope=captureChatScope(),chatId=scope?.chatId;
+    let snapshot;
+    try{snapshot=getContextSnapshot(chatId,snapshotId);}catch(err){nwstToast('Context/Profile restore failed: '+err.message,'error');return;}
     if (!snapshot) {
         nwstToast('Context/Profile snapshot no longer exists.', 'warning');
         return;
@@ -2803,7 +2589,7 @@ async function restoreContextProfileSnapshot(snapshotId) {
         ''
     );
     if (!ok) return;
-    if (!isActiveSettingsChat(chatId)) {
+    if (!isChatScopeActive(scope)) {
         console.warn('[NWST ContextSnapshots] Restore cancelled because the active chat changed while the confirmation was open.');
         return;
     }
@@ -2812,14 +2598,18 @@ async function restoreContextProfileSnapshot(snapshotId) {
     try {
         // Build the entire restoration first and commit it once. Sequential
         // saves could leave half-restored state when any later write failed.
-        const { getAllChatData, setAllChatData } = await import('../data/storage.js');
-        const originalBundle = getAllChatData(chatId);
+        const { setAllChatData } = await import('../data/storage.js?v=1.4.6');
+        const snapshotBaseline=JSON.stringify(snapshot);
+        const valid=()=>isChatScopeActive(scope)&&captureContextSnapshotView(chatId).rows.filter(s=>s?.id===snapshotId).length===1&&JSON.stringify(getContextSnapshot(chatId,snapshotId))===snapshotBaseline;
+        if(!valid())throw Error('Context snapshot changed while confirmation was open.');
+        const originalBundle = {};
+        for(const [field,key] of [['settingContextProfilesSnapshot','settingContextProfiles'],['weatherProfilesSnapshot','weatherProfiles'],['environmentSnapshot','worldState'],['conditionsSnapshot','worldState'],['eventsSnapshot','events'],['pendingEventsSnapshot','pendingEvents']])if(payload[field]&&!Object.hasOwn(originalBundle,key))originalBundle[key]=getChatData(chatId,key);
         const restoreBundle = {};
         if (payload.settingContextProfilesSnapshot) {
             restoreBundle.settingContextProfiles = cloneForContextSnapshot(payload.settingContextProfilesSnapshot);
         }
         if (payload.weatherProfilesSnapshot) {
-            restoreBundle.weatherProfiles = cloneForContextSnapshot(payload.weatherProfilesSnapshot);
+            restoreBundle.weatherProfiles = restoreContextUndoWeather(payload.weatherProfilesSnapshot,originalBundle.weatherProfiles);
         }
 
         if (payload.environmentSnapshot || payload.conditionsSnapshot) {
@@ -2829,6 +2619,7 @@ async function restoreContextProfileSnapshot(snapshotId) {
                     ...ws.currentDay,
                     ...cloneForContextSnapshot(payload.environmentSnapshot.currentDay || {})
                 };
+                delete ws.currentDay.hazardWeatherObservation;
                 ws.forecast = cloneForContextSnapshot(payload.environmentSnapshot.forecast || []);
             }
             if (payload.conditionsSnapshot) {
@@ -2844,7 +2635,8 @@ async function restoreContextProfileSnapshot(snapshotId) {
             restoreBundle.pendingEvents = cloneForContextSnapshot(payload.pendingEventsSnapshot);
         }
         if (!isActiveSettingsChat(chatId)) return;
-        await setAllChatData(chatId, restoreBundle, Object.fromEntries(Object.keys(restoreBundle).map(key => [key, originalBundle[key]])));
+        await setAllChatData(chatId, restoreBundle, Object.fromEntries(Object.keys(restoreBundle).map(key => [key, originalBundle[key]])),valid);
+        if(!isChatScopeActive(scope))return;
 
         renderSettingContextProfileUI();
         renderWeatherProfileUI();
@@ -2862,7 +2654,9 @@ async function restoreContextProfileSnapshot(snapshotId) {
 function renderContextSnapshotsList() {
     const container = document.getElementById('nwst-context-snapshot-list');
     if (!container) return;
-    const list = getContextSnapshots(getChatId());
+    const sizeOutput=document.getElementById('nwst-debug-storage-result');if(sizeOutput)sizeOutput.textContent='';
+    const listScope=captureChatScope();
+    let list,view;try{view=captureContextSnapshotView(listScope?.chatId);list=view.rows.filter(s=>s&&typeof s==='object').sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));}catch(err){container.textContent='Context snapshot history unavailable: '+err.message;return;}
     if (!list.length) {
         container.innerHTML = '<div style="font-size:11px;color:#888;padding:4px 0">No Context/Profile snapshots yet.</div>';
         return;
@@ -2883,15 +2677,23 @@ function renderContextSnapshotsList() {
     container.querySelectorAll('.nwst-context-snapshot-restore').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = btn.closest('.nwst-context-snapshot-row')?.dataset?.snapshotId;
-            if (id) await restoreContextProfileSnapshot(id);
+            if (!id||!isChatScopeActive(listScope)) return;
+            if(!view.validate()){renderContextSnapshotsList();nwstToast('Context snapshots changed. Review the refreshed list.','warning');return;}
+            if(list.filter(s=>s.id===id).length!==1){nwstToast('Context snapshot ID is ambiguous. Restore cancelled.','warning');return;}
+            await restoreContextProfileSnapshot(id);
         });
     });
     container.querySelectorAll('.nwst-context-snapshot-delete').forEach(btn => {
         btn.addEventListener('click', async () => {
             const id = btn.closest('.nwst-context-snapshot-row')?.dataset?.snapshotId;
-            if (!id) return;
-            await deleteContextSnapshot(getChatId(), id);
-            renderContextSnapshotsList();
+            if (!id||!isChatScopeActive(listScope)) return;
+            try{
+                if(!view.validate()){renderContextSnapshotsList();nwstToast('Context snapshots changed. Review the refreshed list.','warning');return;}
+                const reviewed=getContextSnapshot(listScope.chatId,id);
+                if(!reviewed)return;
+                await deleteContextSnapshot(listScope.chatId,id,reviewed);
+                if(isChatScopeActive(listScope))renderContextSnapshotsList();
+            }catch(err){if(isChatScopeActive(listScope))nwstToast('Context snapshot delete failed: '+err.message,'error');}
         });
     });
 }
@@ -2917,8 +2719,8 @@ async function refreshSettingDependentState(options = {}) {
         // setting-change synthesis intentionally ignores old World Conditions
         // and old events so stale location data cannot bleed into the new scene.
         if (refreshEnvironment) {
-            const { regenerateForecastOnly } = await import('../llm/dayAdvancement.js');
-            const { synthesizeCurrentDay } = await import('../llm/currentDaySynth.js');
+            const { regenerateForecastOnly } = await import('../llm/dayAdvancement.js?v=1.4.6');
+            const { synthesizeCurrentDay } = await import('../llm/currentDaySynth.js?v=1.4.6');
             if (!isActiveSettingsChat(chatId)) return false;
             const forecastOk = await regenerateForecastOnly();
             if (!forecastOk || !isActiveSettingsChat(chatId)) return false;
@@ -2927,14 +2729,14 @@ async function refreshSettingDependentState(options = {}) {
         }
 
         if (refreshConditions) {
-            const { regenerateAllWorldConditionsForSettingChange } = await import('./worldState.js');
+            const { regenerateAllWorldConditionsForSettingChange } = await import('./worldState.js?v=1.4.6');
             if (!isActiveSettingsChat(chatId)) return false;
             const conditionsOk = await regenerateAllWorldConditionsForSettingChange(chatId);
             if (!conditionsOk || !isActiveSettingsChat(chatId)) return false;
         }
 
         if (replaceWorldEvents) {
-            const eventsModule = await import('../data/events.js');
+            const eventsModule = await import('../data/events.js?v=1.4.6');
             if (!isActiveSettingsChat(chatId)) return false;
             const allEvents = eventsModule.getAllEvents(chatId) || [];
             const keptEvents = allEvents.filter(event => {
@@ -2956,7 +2758,7 @@ async function refreshSettingDependentState(options = {}) {
                 await setChatData(chatId, 'pendingEvents', keptPending);
             }
 
-            const { regenerateAllWorldEvents } = await import('../llm/eventGen.js');
+            const { regenerateAllWorldEvents } = await import('../llm/eventGen.js?v=1.4.6');
             let proposed = 0;
             try {
                 proposed = await regenerateAllWorldEvents({ settingRefresh: true });
@@ -3076,8 +2878,6 @@ function wireSettingsEvents() {
     wireSelect('nwst-setting-narrativeConsistencyLLM', (val) => { setConnectionProfile('narrativeConsistencyLLM', val); renderNoThinkRows(); });
     wireSelect('nwst-setting-secretsSidecarLLM', (val) => { setConnectionProfile('secretsSidecarLLM', val); renderNoThinkRows(); });
     wireSelect('nwst-setting-hiddenIntentionsLLM', (val) => { setConnectionProfile('hiddenIntentionsLLM', val); renderNoThinkRows(); });
-    wireSelect('nwst-setting-ambientRiskNarrationLLM', (val) => { setConnectionProfile('ambientRiskNarrationLLM', val); syncNarrationProfileSelects(); });
-    document.getElementById('nwst-setting-ambientRiskNarrationLLM')?.addEventListener('nwst-art-profile-sync', renderNoThinkRows);
 
     // ── Scan frequency ───────────────────────────────────────────
     wireInput('nwst-setting-scanMinimumMessages', (val) => {
@@ -3111,7 +2911,7 @@ function wireSettingsEvents() {
     wireCheckbox('nwst-hi-enabled', (checked) => setHiddenIntentionsConfigValue('enabled', checked));
     wireCheckbox('nwst-hi-day-advance', (checked) => setHiddenIntentionsConfigValue('dayAdvancement', checked));
     wireCheckbox('nwst-hi-review-new', (checked) => setHiddenIntentionsConfigValue('reviewNewIntentions', checked));
-    wireCheckbox('nwst-hi-inject-plans', (checked) => { setHiddenIntentionsConfigValue('injectPlans', checked); import('../inject/promptInjector.js').then(m => m.updateInjection()).catch(()=>{}); });
+    wireCheckbox('nwst-hi-inject-plans', (checked) => { setHiddenIntentionsConfigValue('injectPlans', checked); import('../inject/promptInjector.js?v=1.4.6').then(m => m.updateInjection()).catch(()=>{}); });
     wireInput('nwst-hi-cadence', (val) => setHiddenIntentionsConfigValue('cadence', Math.max(5, parseInt(val, 10) || 30)));
     wireInput('nwst-hi-minimum', (val) => setHiddenIntentionsConfigValue('minimumMessages', Math.max(1, parseInt(val, 10) || 20)));
     wireInput('nwst-hi-cooldown', (val) => setHiddenIntentionsConfigValue('cooldownMessages', Math.max(0, parseInt(val, 10) || 0)));
@@ -3119,14 +2919,14 @@ function wireSettingsEvents() {
     wireInput('nwst-hi-max-actors', (val) => setHiddenIntentionsConfigValue('maxActorsPerScan', Math.max(1, Math.min(10, parseInt(val, 10) || 4))));
     wireInput('nwst-hi-max-active', (val) => setHiddenIntentionsConfigValue('maxActivePerActor', Math.max(1, Math.min(5, parseInt(val, 10) || 5))));
     wireInput('nwst-hi-max-contingencies', (val) => setHiddenIntentionsConfigValue('maxContingenciesPerActor', Math.max(0, Math.min(4, parseInt(val, 10) || 0))));
-    wireInput('nwst-hi-max-injected', (val) => { setHiddenIntentionsConfigValue('maxInjectedPlans', Math.max(1, Math.min(5, parseInt(val, 10) || 3))); import('../inject/promptInjector.js').then(m => m.updateInjection()).catch(()=>{}); });
+    wireInput('nwst-hi-max-injected', (val) => { setHiddenIntentionsConfigValue('maxInjectedPlans', Math.max(1, Math.min(5, parseInt(val, 10) || 3))); import('../inject/promptInjector.js?v=1.4.6').then(m => m.updateInjection()).catch(()=>{}); });
     wireSelect('nwst-hi-auto-confidence', (val) => setHiddenIntentionsConfigValue('autoAddConfidence', ['low','medium','high'].includes(val) ? val : 'medium'));
 
     const hiGenerateNow = document.getElementById('nwst-hi-generate-now');
     if (hiGenerateNow) hiGenerateNow.addEventListener('click', async () => {
         hiGenerateNow.disabled = true; const original = hiGenerateNow.textContent; hiGenerateNow.textContent = '⏳ Generating...';
         try {
-            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.4.6');
             await runHiddenIntentionsGenerate({ trigger: 'manual_generate', expectedChatId: getChatId(), force: true });
         } finally {
             hiGenerateNow.disabled = false; hiGenerateNow.textContent = original;
@@ -3136,7 +2936,7 @@ function wireSettingsEvents() {
     if (hiReconcileNow) hiReconcileNow.addEventListener('click', async () => {
         hiReconcileNow.disabled = true; const original = hiReconcileNow.textContent; hiReconcileNow.textContent = '⏳ Reconciling...';
         try {
-            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.4.6');
             await runHiddenIntentionsReconcile({ trigger: 'manual_reconcile', expectedChatId: getChatId(), force: true });
         } finally {
             hiReconcileNow.disabled = false; hiReconcileNow.textContent = original;
@@ -3144,7 +2944,7 @@ function wireSettingsEvents() {
     });
     const hiReport = document.getElementById('nwst-hi-debug-report');
     if (hiReport) hiReport.addEventListener('click', async () => {
-        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
         const ctx = SillyTavern.getContext();
         await ctx.callGenericPopup(`<pre style="white-space:pre-wrap;text-align:left">${escapeHtmlLocal(getHiddenIntentionsDebugReport(getChatId()))}</pre>`, ctx.POPUP_TYPE.TEXT, '', { okButton: 'Close', cancelButton: false, wide: true });
     });
@@ -3388,183 +3188,7 @@ function wireSettingsEvents() {
     }
 
     // ── Severe Weather / Weather Profiles ───────────────────────
-    const refreshWeatherHome = () => {
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
-    };
-    const weatherEnabled = document.getElementById('nwst-weather-enabled');
-    if (weatherEnabled) weatherEnabled.addEventListener('change', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        state.enabled = weatherEnabled.checked;
-        await saveWeatherProfilesState(getChatId(), state);
-        renderWeatherProfileUI();
-        refreshWeatherHome();
-        if (weatherEnabled.checked && !state.activeProfileId) {
-            nwstToast('Severe Weather is enabled, but no Weather Profile is selected. Create one manually or analyze Setting Context.', 'warning');
-        }
-    });
-    const weatherAffect = document.getElementById('nwst-weather-affect-forecast');
-    if (weatherAffect) weatherAffect.addEventListener('change', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        state.affectForecast = weatherAffect.checked;
-        await saveWeatherProfilesState(getChatId(), state);
-    });
-    const weatherShow = document.getElementById('nwst-weather-show-home');
-    if (weatherShow) weatherShow.addEventListener('change', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        state.showOnHome = weatherShow.checked;
-        await saveWeatherProfilesState(getChatId(), state);
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
-    });
-
-    const weatherSelect = document.getElementById('nwst-weather-profile-select');
-    if (weatherSelect) weatherSelect.addEventListener('change', async () => {
-        if (!weatherSelect.value) return;
-        const chatId = getChatId();
-        const beforeState = getWeatherProfilesState(chatId);
-        await setActiveWeatherProfile(chatId, weatherSelect.value);
-        await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId));
-        renderWeatherProfileUI();
-        nwstToast('Weather Profile changed.', 'info');
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
-    });
-
-    const weatherNew = document.getElementById('nwst-weather-new-profile');
-    if (weatherNew) weatherNew.addEventListener('click', async () => {
-        const name = await SillyTavern.getContext().callGenericPopup('Name this Weather Profile:', SillyTavern.getContext().POPUP_TYPE.INPUT, 'New Weather Region');
-        if (!name) return;
-        const chatId = getChatId();
-        const beforeState = getWeatherProfilesState(chatId);
-        const p = makeDefaultWeatherProfile(String(name).trim() || 'New Weather Region');
-        await upsertWeatherProfile(chatId, p, { activate: true });
-        await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Weather Profile created');
-        renderWeatherProfileUI();
-        refreshWeatherHome();
-    });
-
-    const weatherAnalyze = document.getElementById('nwst-weather-analyze-setting');
-    if (weatherAnalyze) weatherAnalyze.addEventListener('click', async () => {
-        weatherAnalyze.disabled = true;
-        try {
-            nwstToast('Analyzing Setting Context for climate and terrain...', 'info');
-            const chatId = getChatId();
-            const beforeState = getWeatherProfilesState(chatId);
-            await analyzeSettingContextToWeatherProfile(chatId, { activate: true });
-            await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Weather Profile generated');
-            renderWeatherProfileUI();
-            refreshWeatherHome();
-        } catch (e) {
-            console.error('[NWST WeatherProfile] Analysis failed:', e);
-            nwstToast(`Weather Profile analysis failed: ${e.message}`, 'error');
-        } finally { weatherAnalyze.disabled = false; }
-    });
-
-    const weatherAnalyzeHazards = document.getElementById('nwst-weather-analyze-hazards');
-    if (weatherAnalyzeHazards) weatherAnalyzeHazards.addEventListener('click', async () => {
-        const chatId = getChatId();
-        const active = getActiveWeatherProfile(chatId);
-        if (!active) { nwstToast('Create or select a Weather Profile first.', 'warning'); return; }
-        weatherAnalyzeHazards.disabled = true;
-        const original = weatherAnalyzeHazards.textContent;
-        weatherAnalyzeHazards.textContent = '⏳ Analyzing...';
-        try {
-            const beforeState = getWeatherProfilesState(chatId);
-            await analyzeRegionalHazardsForProfiles(chatId, { profileIds: [active.id], silent: true });
-            await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Regional Hazards analyzed');
-            renderWeatherProfileUI();
-            nwstToast(`Regional Hazards analyzed for ${active.name}.`, 'success');
-        } catch (err) {
-            console.error('[NWST WeatherProfile] Regional Hazards analysis failed:', err);
-            nwstToast(`Regional Hazards analysis failed: ${err.message}`, 'error');
-        } finally {
-            weatherAnalyzeHazards.textContent = original;
-            weatherAnalyzeHazards.disabled = false;
-        }
-    });
-
-    const weatherDuplicate = document.getElementById('nwst-weather-duplicate-profile');
-    if (weatherDuplicate) weatherDuplicate.addEventListener('click', async () => {
-        const chatId = getChatId();
-        const beforeState = getWeatherProfilesState(chatId);
-        const p = getActiveWeatherProfile(chatId);
-        if (!p) return;
-        const copy = JSON.parse(JSON.stringify(p));
-        copy.id = `weather_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
-        copy.name = `${p.name} Copy`;
-        copy.activeSystem = null;
-        copy.history = [];
-        await upsertWeatherProfile(chatId, copy, { activate: true });
-        await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Weather Profile duplicated');
-        renderWeatherProfileUI();
-        refreshWeatherHome();
-    });
-
-    const weatherDelete = document.getElementById('nwst-weather-delete-profile');
-    if (weatherDelete) weatherDelete.addEventListener('click', async () => {
-        const chatId = getChatId();
-        const beforeState = getWeatherProfilesState(chatId);
-        const p = getActiveWeatherProfile(chatId);
-        if (!p) return;
-        const ok = await SillyTavern.getContext().callGenericPopup(`Delete Weather Profile <b>${escapeHtmlLocal(p.name)}</b>?`, SillyTavern.getContext().POPUP_TYPE.CONFIRM, '');
-        if (!ok) return;
-        await deleteWeatherProfile(chatId, p.id);
-        await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Weather Profile deleted');
-        renderWeatherProfileUI();
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
-    });
-
-    const weatherSave = document.getElementById('nwst-weather-save-profile');
-    if (weatherSave) weatherSave.addEventListener('click', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        const p = state.profiles.find(x => x.id === state.activeProfileId);
-        if (!p) return;
-        p.name = document.getElementById('nwst-weather-name')?.value?.trim() || p.name;
-        p.frequency = document.getElementById('nwst-weather-frequency')?.value || 'occasional';
-        p.climate = splitTagInput(document.getElementById('nwst-weather-climate')?.value);
-        p.terrain = splitTagInput(document.getElementById('nwst-weather-terrain')?.value);
-        p.characteristics = splitTagInput(document.getElementById('nwst-weather-characteristics')?.value);
-        p.notes = document.getElementById('nwst-weather-notes')?.value?.trim() || '';
-        collectRegionalHazardsIntoProfile(p);
-        await collectWeatherOverridesIntoState(state);
-        await saveWeatherProfilesState(getChatId(), state);
-        renderWeatherProfileUI();
-        refreshWeatherHome();
-        nwstToast('Weather Profile saved.', 'success');
-    });
-
-    const weatherAddOverride = document.getElementById('nwst-weather-add-override');
-    if (weatherAddOverride) weatherAddOverride.addEventListener('click', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        const p = state.profiles.find(x => x.id === state.activeProfileId);
-        if (!p) { nwstToast('Create or select a Weather Profile first.', 'warning'); return; }
-        await collectWeatherOverridesIntoState(state);
-        p.overrides.push({
-            id: `weather_override_${Date.now()}`,
-            enabled: true,
-            type: 'severe_thunderstorm',
-            severity: 'severe',
-            startElapsedDay: getCurrentDay(getChatId())?.elapsedStoryDays || 0,
-            durationDays: 1,
-            durationHours: 24,
-            recoveryDays: 0,
-            timeOfDay: 'afternoon',
-            customName: '', description: ''
-        });
-        await saveWeatherProfilesState(getChatId(), state);
-        renderWeatherProfileUI();
-        refreshWeatherHome();
-    });
-
-    const weatherClear = document.getElementById('nwst-weather-clear-system');
-    if (weatherClear) weatherClear.addEventListener('click', async () => {
-        const state = getWeatherProfilesState(getChatId());
-        const p = state.profiles.find(x => x.id === state.activeProfileId);
-        if (!p?.activeSystem) { nwstToast('No generated severe weather is active.', 'info'); return; }
-        p.activeSystem = null;
-        await saveWeatherProfilesState(getChatId(), state);
-        renderWeatherProfileUI();
-        if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
-        nwstToast('Generated severe weather cleared.', 'info');
-    });
+    wireWeatherSettings({recordProfileChange:recordWeatherProfileChangeSnapshot});
 
     // ── Injection toggles ────────────────────────────────────────
     wireCheckbox('nwst-setting-injectCurrentDay', (checked) => setInjectionSetting('injectCurrentDay', checked));
@@ -3599,7 +3223,7 @@ function wireSettingsEvents() {
                 return;
             }
             const variants = variantsRaw ? variantsRaw.split(',').map(v => v.trim()).filter(Boolean) : [];
-            const { addManualAlias } = await import('../data/aliasRegistry.js');
+            const { addManualAlias } = await import('../data/aliasRegistry.js?v=1.4.6');
             await addManualAlias(getChatId(), canonical, variants);
             if (canonicalInput) canonicalInput.value = '';
             if (variantsInput) variantsInput.value = '';
@@ -3623,13 +3247,6 @@ function wireSettingsEvents() {
             nwstToast('Scoring weights reset to defaults.', 'success');
         };
     }
-    wireSelect('nwst-setting-densityMode', (val) => {
-        setInjectionSetting('densityMode', val);
-        // Rebuild injection immediately so user sees the change take effect
-        try {
-            import('../inject/promptInjector.js').then(({ updateInjection }) => updateInjection());
-        } catch (e) { /* non-fatal */ }
-    });
     wireCheckbox('nwst-setting-injectEvents', (checked) => setInjectionSetting('injectEvents', checked));
     wireCheckbox('nwst-setting-injectWorldConditions', (checked) => setInjectionSetting('injectWorldConditions', checked));
 
@@ -3932,7 +3549,7 @@ function wireSettingsEvents() {
             const seasonalDate = tracking ? currentDateForRebase : parsed;
             const seasonalDayCount = dayOfYearFor(seasonalDate, cfg);
             const activeSeasonConfig = getSeasonConfig(chatId);
-            const { computeSeason } = await import('../llm/dayAdvancement.js');
+            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.6');
             const computedSeason = computeSeason(seasonalDayCount, activeSeasonConfig);
             const seasonalUpdate = { dayCount: seasonalDayCount, dayCountAutoSet: true };
             if (computedSeason) seasonalUpdate.season = computedSeason;
@@ -4180,7 +3797,7 @@ function wireSettingsEvents() {
             // Surface last-minute special days immediately (in-month / near-term
             // occurrences materialize now rather than waiting for a day advance).
             try {
-                const { materializeSpecialDays } = await import('../data/specialDays.js');
+                const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.6');
                 const created = await materializeSpecialDays(chatId);
                 if (created > 0) {
                     nwstToast(`Calendar saved — ${created} special day event(s) surfaced in the Events tab.`, 'success');
@@ -4264,12 +3881,12 @@ function wireSettingsEvents() {
         const record=getChatData(chatId,'initializationRecovery');
         if(!record){nwstToast('No interrupted initialization.','info');return;}
         if(record.status==='complete'){
-            const {retryDeferredInitialization}=await import('../llm/batchScan.js?v=1.3.92');
+            const {retryDeferredInitialization}=await import('../llm/batchScan.js?v=1.4.6');
             await retryDeferredInitialization();return;
         }
         if(record.mode==='batch')await runBatchScan();
         else if(record.mode==='initial'){
-            const {resumeInitialScan}=await import('../llm/scanner.js?v=1.3.92');
+            const {resumeInitialScan}=await import('../llm/scanner.js?v=1.4.6');
             await resumeInitialScan();
         }else nwstToast('Initialization recovery record is invalid. Export a backup and review before resetting.','warning');
     });
@@ -4278,7 +3895,7 @@ function wireSettingsEvents() {
         const record=getChatData(getChatId(),'initializationRecovery');
         if(!record||record.status==='complete'){nwstToast('No interrupted checkpoint to discard.','info');return;}
         if(!window.confirm('Discard the interrupted initialization checkpoint? All saved world records will be retained. A new automatic warmup will start from the current message.'))return;
-        const {abandonInitializationCheckpoint}=await import('../llm/scanner.js?v=1.3.92');
+        const {abandonInitializationCheckpoint}=await import('../llm/scanner.js?v=1.4.6');
         if(!await abandonInitializationCheckpoint())nwstToast('Checkpoint could not be discarded. Reopen the chat if a save is uncertain.','warning');
     });
 
@@ -4287,17 +3904,17 @@ function wireSettingsEvents() {
         // Import can restore data produced by several older NWST schemas. Run
         // the same repair chain used on startup/chat change immediately, so the
         // imported chat is safe to use without requiring a reload.
-        const { ensureMoonConfigMigrated } = await import('../data/moons.js');
+        const { ensureMoonConfigMigrated } = await import('../data/moons.js?v=1.4.6');
         await ensureMoonConfigMigrated(chatId);
-        const { migrateEventData, cleanupPromotedConcludedEvents, reconcileEventTiers } = await import('../data/events.js');
+        const { migrateEventData, cleanupPromotedConcludedEvents, reconcileEventTiers } = await import('../data/events.js?v=1.4.6');
         await migrateEventData(chatId);
         await cleanupPromotedConcludedEvents(chatId);
-        const { migrateTemporalState } = await import('../data/timeMigration.js');
+        const { migrateTemporalState } = await import('../data/timeMigration.js?v=1.4.6');
         await migrateTemporalState(chatId);
         await reconcileEventTiers(chatId);
-        const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js');
+        const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js?v=1.4.6');
         await repairSecretKnowledgeIntegrity(chatId);
-        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.4.6');
         await purgeUserCharacterIntentions(chatId);
     };
 
@@ -4305,7 +3922,7 @@ function wireSettingsEvents() {
         // Global settings are live runtime controls, not just serialized data.
         // Rebind the scanner from the imported per-chat checkpoint and make the
         // header/prompt injection reflect imported enabled/pause settings now.
-        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.3.92');
+        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.4.6');
         stopScanner();
         if (getSetting('enabled')) {
             if (getSetting('scanPaused')) {
@@ -4320,7 +3937,7 @@ function wireSettingsEvents() {
         updateStatusLabel();
         updatePauseButton();
         try {
-            const { updateInjection } = await import('../inject/promptInjector.js');
+            const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.6');
             updateInjection();
         } catch (e) {
             console.warn('[NWST Settings UI] Prompt refresh after import failed (non-fatal):', e);
@@ -4371,13 +3988,14 @@ function wireSettingsEvents() {
                 nwstToast('No active chat detected.', 'error');
                 return;
             }
+            const resetScope = captureChatScope();
             const { callGenericPopup, POPUP_TYPE } = SillyTavern.getContext();
             const confirmed = await callGenericPopup(
                 'This will permanently delete ALL stored NWST data for this chat. Continue?',
                 POPUP_TYPE.CONFIRM,
                 '',
             );
-            if (!confirmed) return;
+            if (!confirmed || !isChatScopeActive(resetScope)) return;
 
             // Preserve user-authored configuration. Generated severe-weather
             // state/history is narrative state and is intentionally cleared, but
@@ -4389,46 +4007,81 @@ function wireSettingsEvents() {
             };
             const preservedSeasonConfig = getSeasonConfig(chatId);
             const preservedCalendarConfig = getCalendarConfig(chatId);
+            const resetWeatherGuard = captureWeatherWriteGuard(chatId);
             const preservedWeatherProfiles = getWeatherProfilesState(chatId);
-            preservedWeatherProfiles.profiles = preservedWeatherProfiles.profiles.map(p => ({ ...p, activeSystem: null, history: [] }));
+            preservedWeatherProfiles.profiles = preservedWeatherProfiles.profiles.map(({naturalHazardRuntime, ...p}) => ({ ...p, activeSystem: null, history: [] }));
 
-            // Stop the event-driven scanner before clearing. Its persisted
-            // cadence state is deleted below, and restarting it afterward makes
-            // the current chat re-enter warmup from a clean boundary instead of
-            // continuing an in-memory cadence from the data that was just erased.
             let scannerModule = null;
+            let scannerWasRunning = false;
+            let resetCommitted = false;
+            clearAllBtn.disabled = true;
             try {
-                scannerModule = await import('../llm/scanner.js?v=1.3.92');
-                scannerModule.stopScanner();
+                // Stop the event-driven scanner before clearing. Its persisted
+                // cadence state is deleted below, and restarting it afterward makes
+                // the current chat re-enter warmup from a clean boundary instead of
+                // continuing an in-memory cadence from the data that was just erased.
+                try {
+                    scannerModule = await import('../llm/scanner.js?v=1.4.6');
+                    if (!isChatScopeActive(resetScope)) return;
+                    scannerWasRunning = scannerModule.isScannerRunning();
+                    scannerModule.stopScanner();
+                } catch (error) {
+                    console.warn('[NWST Settings] Could not stop scanner before Clear All:', error);
+                }
+
+                if (!isChatScopeActive(resetScope)) return;
+                await deleteAllChatData(chatId, resetWeatherGuard);
+                resetCommitted = true;
+                if (!isChatScopeActive(resetScope)) return;
+
+                // Restore user-authored data
+                if (preservedSettingProfiles.profiles.length > 0) {
+                    await saveSettingContextProfiles(chatId, preservedSettingProfiles);
+                }
+                if (!isChatScopeActive(resetScope)) return;
+                await saveSeasonConfig(chatId, preservedSeasonConfig);
+                if (!isChatScopeActive(resetScope)) return;
+                await saveCalendarConfig(chatId, preservedCalendarConfig);
+                if (!isChatScopeActive(resetScope)) return;
+                if (preservedWeatherProfiles.profiles.length > 0) {
+                    // Reset intentionally replaces deleted configuration, using a fresh read guard.
+                    const emptyWeather = getWeatherProfilesState(chatId);
+                    if (emptyWeather.profiles.length) throw new Error("Weather Profiles changed during reset; refresh and retry.");
+                    Object.assign(emptyWeather, preservedWeatherProfiles);
+                    await saveWeatherProfilesState(chatId, emptyWeather);
+                }
+
+                // Reinitialize scanner state only after all preserved configuration
+                // is back in place. Clear All must behave like a genuinely fresh chat.
+                if (scannerModule && getSetting('enabled') && !getSetting('scanPaused')) {
+                    scannerModule.startScanner();
+                }
+
+                nwstToast('All generated NWST data cleared for this chat. Scanner warmup was reset; Setting Context profiles, Weather Profiles, Season Config, and Calendar Config were preserved.', 'success');
+                // Refresh every tab, not only Settings, so stale Current Day/events/
+                // notebook content disappears immediately from the visible panel.
+                if (typeof window.nwstRefreshAllUI === 'function') {
+                    window.nwstRefreshAllUI();
+                } else {
+                    populateSettingsUI();
+                }
             } catch (error) {
-                console.warn('[NWST Settings] Could not stop scanner before Clear All:', error);
-            }
-
-            await deleteAllChatData(chatId);
-
-            // Restore user-authored data
-            if (preservedSettingProfiles.profiles.length > 0) {
-                await saveSettingContextProfiles(chatId, preservedSettingProfiles);
-            }
-            await saveSeasonConfig(chatId, preservedSeasonConfig);
-            await saveCalendarConfig(chatId, preservedCalendarConfig);
-            if (preservedWeatherProfiles.profiles.length > 0) {
-                await saveWeatherProfilesState(chatId, preservedWeatherProfiles);
-            }
-
-            // Reinitialize scanner state only after all preserved configuration
-            // is back in place. Clear All must behave like a genuinely fresh chat.
-            if (scannerModule && getSetting('enabled') && !getSetting('scanPaused')) {
-                scannerModule.startScanner();
-            }
-
-            nwstToast('All generated NWST data cleared for this chat. Scanner warmup was reset; Setting Context profiles, Weather Profiles, Season Config, and Calendar Config were preserved.', 'success');
-            // Refresh every tab, not only Settings, so stale Current Day/events/
-            // notebook content disappears immediately from the visible panel.
-            if (typeof window.nwstRefreshAllUI === 'function') {
-                window.nwstRefreshAllUI();
-            } else {
-                populateSettingsUI();
+                console.error('[NWST Settings] Clear All failed:', error);
+                if (isChatScopeActive(resetScope)) {
+                    const uncertain = error?.code === 'NWST_PERSISTENCE_UNCERTAIN';
+                    // No delete was confirmed: restore the original scanner only
+                    // after a definite rejection, not an ambiguous native receipt.
+                    if (!resetCommitted && !uncertain && scannerWasRunning &&
+                            getSetting('enabled') && !getSetting('scanPaused')) {
+                        scannerModule?.startScanner();
+                    }
+                    const recovery = resetCommitted || uncertain
+                        ? ' Reopen the chat before retrying.'
+                        : ' Refresh and retry.';
+                    nwstToast(`Clear All failed: ${error.message}.${recovery}`, 'error');
+                }
+            } finally {
+                clearAllBtn.disabled = false;
             }
         });
     }
@@ -4531,7 +4184,7 @@ function wireSettingsEvents() {
                 stillRunningMessage: 'Hidden Intentions debug backfill is still running. The LLM is still working; the backfill is just taking a while.',
             });
             try {
-                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
                 await runHiddenIntentionsBackfill({ expectedChatId: chatId, force: true });
                 dlog(`[NWST HiddenIntentions Debug Backfill]
 ${getHiddenIntentionsDebugReport(chatId)}`);
@@ -4555,7 +4208,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             try {
-                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.4.6');
                 const requested = await requestHiddenIntentionsBackfillPause(chatId);
                 if (!requested) nwstToast('No Hidden Intentions backfill is currently running.', 'info');
             } catch (e) {
@@ -4571,7 +4224,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js?v=1.3.92');
+            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js?v=1.4.6');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before repairing its stored state.', 'warning');
@@ -4601,7 +4254,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js?v=1.3.92');
+            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js?v=1.4.6');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before restoring a repair backup.', 'warning');
@@ -4633,7 +4286,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const {
                 getHiddenIntentions, getHiddenIntentionsState,
                 clearHiddenIntentions
-            } = await import('../data/hiddenIntentions.js?v=1.3.92');
+            } = await import('../data/hiddenIntentions.js?v=1.4.6');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('A Hidden Intentions operation is still running. Let it finish or pause before clearing so a late result cannot restore deleted records.', 'warning');
@@ -4685,7 +4338,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const original = debugRefreshIntentions.textContent;
             debugRefreshIntentions.textContent = '⏳ Rebuilding injection...';
             try {
-                const { updateInjection } = await import('../inject/promptInjector.js');
+                const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.6');
                 updateInjection();
                 nwstToast('Hidden Intentions prompt injection rebuilt from the current ledger. No Hidden Intention records were changed and no API call was used.', 'success');
                 dlog('[NWST HiddenIntentions] Manual prompt-injection refresh completed with zero ledger mutation.');
@@ -4713,7 +4366,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
                 stillRunningMessage: 'Hidden Intentions debug reconciliation is still running. The LLM is still working; the reconciliation is just taking a while.',
             });
             try {
-                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
                 await markHiddenIntentionsDirty(chatId, [], 'Manual Debug reconciliation requested.', { worldDirty: true });
                 const result = await runHiddenIntentionsReconcile({ trigger: 'debug_reconcile', expectedChatId: chatId, force: true, broad: true });
                 if (result?.ran) {
@@ -4743,7 +4396,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             debugReconcileEventTiers.disabled = true;
             try {
-                const { reconcileEventTiers } = await import('../data/events.js');
+                const { reconcileEventTiers } = await import('../data/events.js?v=1.4.6');
                 const result = await reconcileEventTiers(chatId);
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events');
                 const detail = `${result.retiered} moved, ${result.missed} marked missed${result.reordered ? ', chronological order repaired' : ''}`;
@@ -4758,10 +4411,21 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
     }
 
 
+    const storageSizesBtn=document.getElementById('nwst-debug-storage-sizes');
+    storageSizesBtn?.addEventListener('click',async()=>{
+        const output=document.getElementById('nwst-debug-storage-result'),scope=captureChatScope();storageSizesBtn.disabled=true;
+        try{
+            const {getStorageDiagnostics}=await import('../data/storage.js?v=1.4.6');
+            if(!isChatScopeActive(scope))return;
+            const result=getStorageDiagnostics(scope.chatId,{logical:document.getElementById('nwst-debug-storage-logical')?.checked===true});
+            if(output&&isChatScopeActive(scope))output.textContent=JSON.stringify(result,null,2);
+        }catch(err){if(output&&isChatScopeActive(scope))output.textContent='Storage sizes unavailable: '+err.message;}
+        finally{storageSizesBtn.disabled=false;}
+    });
     const clearContextSnapshotsBtn = document.getElementById('nwst-debug-clear-context-snapshots');
     if (clearContextSnapshotsBtn) {
         clearContextSnapshotsBtn.addEventListener('click', async () => {
-            const list = getContextSnapshots(getChatId());
+            const scope=captureChatScope();let list;try{list=getContextSnapshots(scope?.chatId);}catch(err){nwstToast(err.message,'error');return;}
             if (!list.length) {
                 nwstToast('No Context/Profile snapshots to clear.', 'info');
                 return;
@@ -4771,62 +4435,8 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
                 SillyTavern.getContext().POPUP_TYPE.CONFIRM,
                 ''
             );
-            if (!ok) return;
-            await clearContextSnapshots(getChatId());
-            renderContextSnapshotsList();
-            nwstToast('Context/Profile snapshot history cleared.', 'success');
-        });
-    }
-
-    const debugAssignWeather = document.getElementById('nwst-debug-assign-weather-profile');
-    if (debugAssignWeather) {
-        debugAssignWeather.addEventListener('click', async () => {
-            debugAssignWeather.disabled = true;
-            const original = debugAssignWeather.textContent;
-            debugAssignWeather.textContent = '⏳ Assigning...';
-            try {
-                nwstToast('Debug: analyzing active Setting Context...', 'info');
-                const chatId = getChatId();
-                const beforeState = getWeatherProfilesState(chatId);
-                const profile = await analyzeSettingContextToWeatherProfile(chatId, { activate: true, silent: true });
-                await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Debug Weather Profile assignment');
-                renderWeatherProfileUI();
-                nwstToast(`Debug Weather Profile assigned: ${profile.name}`, 'success');
-            } catch (err) {
-                console.error('[NWST Debug] Weather Profile assignment failed:', err);
-                nwstToast(`Weather Profile assignment failed: ${err.message}`, 'error');
-            } finally {
-                debugAssignWeather.textContent = original;
-                debugAssignWeather.disabled = false;
-            }
-        });
-    }
-
-    const debugBackfillWeatherHazards = document.getElementById('nwst-debug-backfill-weather-hazards');
-    if (debugBackfillWeatherHazards) {
-        debugBackfillWeatherHazards.addEventListener('click', async () => {
-            const chatId = getChatId();
-            const state = getWeatherProfilesState(chatId);
-            if (!state.profiles.length) {
-                nwstToast('No existing Weather Profiles to backfill.', 'warning');
-                return;
-            }
-            debugBackfillWeatherHazards.disabled = true;
-            const original = debugBackfillWeatherHazards.textContent;
-            debugBackfillWeatherHazards.textContent = '⏳ Backfilling...';
-            try {
-                const beforeState = getWeatherProfilesState(chatId);
-                const updated = await analyzeRegionalHazardsForProfiles(chatId, { silent: true });
-                await recordWeatherProfileChangeSnapshot(beforeState, getWeatherProfilesState(chatId), 'Regional Hazards backfilled');
-                renderWeatherProfileUI();
-                nwstToast(`Regional Hazards backfilled for ${updated.length} Weather Profile${updated.length === 1 ? '' : 's'}.`, 'success');
-            } catch (err) {
-                console.error('[NWST Debug] Regional Hazards backfill failed:', err);
-                nwstToast(`Regional Hazards backfill failed: ${err.message}`, 'error');
-            } finally {
-                debugBackfillWeatherHazards.textContent = original;
-                debugBackfillWeatherHazards.disabled = false;
-            }
+            if (!ok||!isChatScopeActive(scope)) return;
+            try{await clearContextSnapshots(scope.chatId,list.map(x=>x.id),list);if(isChatScopeActive(scope)){renderContextSnapshotsList();nwstToast('Confirmed Context/Profile snapshots cleared.', 'success');}}catch(err){if(isChatScopeActive(scope))nwstToast('Context snapshot clear failed: '+err.message,'error');}
         });
     }
 
@@ -4836,7 +4446,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanSecrets.textContent = '⏳ Scanning...';
             debugScanSecrets.disabled = true;
             try {
-                const { scanForSecrets } = await import('../llm/secretScan.js');
+                const { scanForSecrets } = await import('../llm/secretScan.js?v=1.4.6');
                 const chatId = getChatId();
                 const count = await scanForSecrets(chatId);
                 nwstToast(`Secrets scan complete — ${count} new secret(s) found.`, 'success');
@@ -4856,7 +4466,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanCommunities.textContent = '⏳ Scanning...';
             debugScanCommunities.disabled = true;
             try {
-                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.3.92');
+                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.4.6');
                 const chatId = getChatId();
                 const ctx = SillyTavern.getContext();
                 const messages = (ctx.chat || []).filter(m => !(m.is_system && m.extra?.hidden) && m.extra?.display !== 'none');
@@ -4878,7 +4488,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanWorldState.textContent = '⏳ Scanning...';
             debugScanWorldState.disabled = true;
             try {
-                const { runScan } = await import('../llm/scanner.js?v=1.3.92');
+                const { runScan } = await import('../llm/scanner.js?v=1.4.6');
                 if(await runScan()!==true){nwstToast('World state scan did not complete. Review the scanner status.','warning');return;}
                 nwstToast('World state scan complete.', 'success');
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'world', 'notebook');
@@ -4896,7 +4506,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
     if (debugSecretsReport) {
         debugSecretsReport.addEventListener('click', async () => {
             try {
-                const { buildSecretsDebugReport } = await import('../llm/secretsDebug.js');
+                const { buildSecretsDebugReport } = await import('../llm/secretsDebug.js?v=1.4.6');
                 const report = buildSecretsDebugReport(getChatId());
                 const { callGenericPopup, POPUP_TYPE } = SillyTavern.getContext();
                 await callGenericPopup(
@@ -4916,7 +4526,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugRunSidecar.textContent = '⏳ Analyzing...';
             debugRunSidecar.disabled = true;
             try {
-                const { runSecretsSidecar } = await import('../llm/secretsSidecar.js');
+                const { runSecretsSidecar } = await import('../llm/secretsSidecar.js?v=1.4.6');
                 const result = await runSecretsSidecar();
                 if (result) {
                     nwstToast('Sidecar analysis complete. View the scoring report to see results.', 'success');
@@ -4939,7 +4549,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugConsistencyScan.textContent = '⏳ Scanning...';
             debugConsistencyScan.disabled = true;
             try {
-                const { runVisibleConsistencyScan } = await import('../llm/narrativeConsistency.js');
+                const { runVisibleConsistencyScan } = await import('../llm/narrativeConsistency.js?v=1.4.6');
                 await runVisibleConsistencyScan();
             } catch (err) {
                 nwstToast(`Consistency scan failed: ${err.message}`, 'error');
@@ -4957,7 +4567,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugBackfillAnchors.textContent = '⏳ Generating...';
             debugBackfillAnchors.disabled = true;
             try {
-                const { backfillSecretAnchors } = await import('../llm/secretsAnchorBackfill.js');
+                const { backfillSecretAnchors } = await import('../llm/secretsAnchorBackfill.js?v=1.4.6');
                 const r = await backfillSecretAnchors(getChatId());
                 nwstToast(`Anchors generated: ${r.filled} filled, ${r.skipped} already had anchors, ${r.failed} failed.`,
                     r.failed > 0 ? 'warning' : 'success');
@@ -4986,7 +4596,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugReviewParticipants.disabled = true;
 
             try {
-                const { reviewEventParticipants } = await import('../llm/batchScan.js');
+                const { reviewEventParticipants } = await import('../llm/batchScan.js?v=1.4.6');
                 const result = await reviewEventParticipants(chatId);
 
                 if (result.updated > 0) {
@@ -5025,7 +4635,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             if (!confirm) return;
 
             const chatId = getChatId();
-            const { getAllSecrets, updateSecret } = await import('../data/notebook.js');
+            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.6');
             const allSecrets = getAllSecrets(chatId);
             if (!allSecrets || allSecrets.length === 0) {
                 nwstToast('No secrets found to update.', 'warning');
@@ -5054,9 +4664,9 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             }
 
             // Dynamic imports
-            const { getAllSecrets, updateSecret } = await import('../data/notebook.js');
-            const { resolveProfile, generateWithProfile } = await import('../llm/connections.js');
-            const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js');
+            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.6');
+            const { resolveProfile, generateWithProfile } = await import('../llm/connections.js?v=1.4.6');
+            const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js?v=1.4.6');
             const secrets = getAllSecrets(chatId);
             if (!secrets || secrets.length === 0) {
                 nwstToast('No secrets found to evaluate.', 'warning');
@@ -5288,7 +4898,7 @@ Analyze each secret carefully. Consider:
             const dayOfYear = dayOfYearFor({ year, month, day }, calendarConfig);
 
             const seasonConfig = getSeasonConfig(chatId);
-            const { computeSeason } = await import('../llm/dayAdvancement.js');
+            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.6');
             const computedSeason = computeSeason(dayOfYear, seasonConfig);
 
             // Save immediately

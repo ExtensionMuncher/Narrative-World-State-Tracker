@@ -15,28 +15,28 @@
 //     Regen button, editable name/members/summary fields
 // =============================================================================
 
-import { captureRumorReader, recordText } from '../llm/rumorReader.js';
-import { refreshAmbientRiskUI } from './ambientRisk.js';
-import * as rumorUI from './rumorMill.js';
+import { captureRumorReader, recordText } from '../llm/rumorReader.js?v=1.4.6';
+import { refreshAmbientRiskUI } from './ambientRisk.js?v=1.4.6';
+import * as rumorUI from './rumorMill.js?v=1.4.6';
 const { refreshRumorMillUI } = rumorUI;
-import { refreshCommunityPanel, openNewCommunity } from './communityPanel.js';
-import { getChatId, nwstToast } from '../index.js';
+import { refreshCommunityPanel, openNewCommunity } from './communityPanel.js?v=1.4.6';
+import { getChatId, nwstToast } from '../index.js?v=1.4.6';
 import {
     getConditions,
     getCurrentDay,
     updateConditionContent,
     toggleConditionEnabled,
     getSettingContext
-} from '../data/worldState.js';
+} from '../data/worldState.js?v=1.4.6';
 import {
     getAllCommunities,
     addCommunity, updateCommunity, deleteCommunity,
     updateCommunitySummary
-} from '../data/communities.js';
-import { resolveProfile, generateWithProfile } from '../llm/connections.js';
-import { LLM_TOKEN_BUDGETS } from '../llm/tokenBudgets.js';
-import { dlog } from '../lib/debug.js';
-import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload } from '../llm/worldConditionEvidence.js';
+} from '../data/communities.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from '../llm/connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from '../llm/tokenBudgets.js?v=1.4.6';
+import { dlog } from '../lib/debug.js?v=1.4.6';
+import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload } from '../llm/worldConditionEvidence.js?v=1.4.6';
 
 // ── Dedicated system prompt for single-condition regeneration ──────────────
 // This is a focused, lighter version of the scanner's condition prompt.

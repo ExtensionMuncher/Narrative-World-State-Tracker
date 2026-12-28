@@ -1,6 +1,8 @@
+import {hazardOwnedRiskCategory,hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
 // Deterministic fictional ambient conditions; no narrative or provider access.
-import {CATEGORY_TYPES,THREAT_LIMITS,normalizeState,normalizeControls} from './ambientRiskSchema.js';
-import {randomUnit,weightedChoice,idOrder} from './ambientRiskRandom.js';
+import {CATEGORY_TYPES,THREAT_LIMITS,normalizeState,normalizeControls} from './ambientRiskSchema.js?v=1.4.6';
+import {randomUnit,weightedChoice,idOrder} from './ambientRiskRandom.js?v=1.4.6';
 const orgTypes=new Set(['organization','school','business','faction']);
 const live=t=>t.status==='active'||t.status==='dormant';
 const rank={end:1,close:2,remove:3};
@@ -30,10 +32,10 @@ export function applyThreatDecisions(state,controls){
     return {...state,threats:retain(state.threats.map(t=>applyDecision(t,decisions,state.cursor)))};
 }
 const orgEligible=(id,communities)=>communities.some(g=>g.communityId===id&&!g.excluded&&orgTypes.has(g.type));
-function categoryFor(t,c){return c.categories.find(x=>x.categoryId===t.categoryId&&x.type===t.type&&x.enabled&&!x.excluded&&x.weight>0);}
+function categoryFor(t,c){return c.categories.find(x=>x.categoryId===t.categoryId&&x.type===t.type&&x.enabled&&!x.excluded&&x.weight>0&&!hazardOwnedRiskCategory(x));}
 function eligible(t,c,communities){
     const cat=categoryFor(t,c);
-    return !!cat&&(!t.organizationId||cat.scopes.includes('organization')&&orgEligible(t.organizationId,communities));
+    return !t.hazardOwnedOrigin&&!!cat&&(!t.organizationId||cat.scopes.includes('organization')&&orgEligible(t.organizationId,communities));
 }
 function room(rows,categoryId){const a=rows.filter(t=>t.status==='active');return a.length<THREAT_LIMITS.active&&!a.some(t=>t.categoryId===categoryId);}
 export function advanceThreats(state,controls,day,communities=[],resurface=true){
@@ -58,19 +60,19 @@ export function threatMultiplier(category,threats=[],communities=[]){
     const orgs=communities.filter(g=>!g.excluded&&orgTypes.has(g.type));
     // A scoped organization's condition never raises unrelated targets' odds.
     // Its category modifier is safe only when the entire category pool is that organization.
-    return Math.max(1,...threats.filter(t=>t.status==='active'&&t.categoryId===category.categoryId&&t.type===category.type&&
+    return Math.max(1,...threats.filter(t=>!t.hazardOwnedOrigin&&t.status==='active'&&t.categoryId===category.categoryId&&t.type===category.type&&
         (!t.organizationId||category.scopes.length===1&&category.scopes[0]==='organization'&&orgs.length===1&&orgs[0].communityId===t.organizationId)).map(t=>t.template.multiplier));
 }
 export function organizationThreatMultiplier(category,id,threats=[],fluctuation=1){
-    const multiplier=Math.max(1,...threats.filter(t=>t.status==='active'&&t.categoryId===category.categoryId&&t.type===category.type&&t.organizationId===id).map(t=>t.template.multiplier));
+    const multiplier=Math.max(1,...threats.filter(t=>!t.hazardOwnedOrigin&&t.status==='active'&&t.categoryId===category.categoryId&&t.type===category.type&&t.organizationId===id).map(t=>t.template.multiplier));
     return Math.min(3,fluctuation*multiplier)/fluctuation;
 }
 export function linkOrStartThreat(state,controls,incident,communities=[],{allowStart=true,allowLink=true}={}){
-    if(!controls.enabled||incident.status!=='accepted'||incident.outcomeClass==='none'||incident.outcomeClass==='unresolved'||incident.threatId)return {state,incident};
-    const cat=controls.categories.find(c=>c.categoryId===incident.categoryId&&c.type===incident.type&&c.enabled&&!c.excluded&&c.weight>0&&c.scopes.includes(incident.scope));
+    if(hazardOwnedRiskRecord(incident,presetEvent(incident.presetEvent,incident.type))||!controls.enabled||incident.status!=='accepted'||incident.outcomeClass==='none'||incident.outcomeClass==='unresolved'||incident.threatId)return {state,incident};
+    const cat=controls.categories.find(c=>c.categoryId===incident.categoryId&&c.type===incident.type&&c.enabled&&!c.excluded&&c.weight>0&&!hazardOwnedRiskCategory(c)&&c.scopes.includes(incident.scope));
     if(!cat||incident.scope==='organization'&&!orgEligible(incident.targetId,communities))return {state,incident};
     const rows=state.threats??[],day=state.cursor;
-    const compatible=rows.filter(t=>t.status==='active'&&t.categoryId===cat.categoryId&&t.type===cat.type&&t.startDay<=day&&day<t.endDay&&incident.elapsedDay>=Number(t.originIncidentId.split('_')[2])&&t.linkedIncidentIds.length<THREAT_LIMITS.links&&
+    const compatible=rows.filter(t=>!t.hazardOwnedOrigin&&t.status==='active'&&t.categoryId===cat.categoryId&&t.type===cat.type&&t.startDay<=day&&day<t.endDay&&incident.elapsedDay>=Number(t.originIncidentId.split('_')[2])&&t.linkedIncidentIds.length<THREAT_LIMITS.links&&
         (t.organizationId?t.organizationId===incident.targetId&&incident.scope==='organization':incident.scope!=='organization'));
     const candidate=allowLink?weightedChoice([null,...compatible],t=>t?t.template.multiplier:1,draw(controls,incident.elapsedDay,'link',incident.id)):null;
     if(candidate){

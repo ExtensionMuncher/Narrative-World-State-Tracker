@@ -46,25 +46,25 @@
 // their authoritative source so a refresh cannot fail before registration.
 import { extension_prompt_roles, setExtensionPrompt } from '../../../../../script.js';
 import { getCurrentDay, getForecast, getMoonPhases, getExtraMoons,
-         getEnabledConditions, getSeasonConfig, getCalendarConfig } from '../data/worldState.js';
-import { getWeatherNarrativeContext } from '../data/severeWeather.js';
-import { getActiveEvents } from '../data/events.js';
+         getEnabledConditions, getSeasonConfig, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
+import { getWeatherNarrativeContext } from '../data/severeWeather.js?v=1.4.6';
+import { getActiveEvents } from '../data/events.js?v=1.4.6';
 import {
     isInjectCurrentDay, isInjectEvents, isInjectWorldConditions,
     getInjectionPlacement, getInjectionDepth, getInjectionDepthRole,
     isEnabled, isPaused, getDensityMode
-} from '../settings.js';
-import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { captureAmbientRiskDelivery } from './ambientRiskInjection.js';
-import { buildRumorInjection, warmRumorInjection, rumorInjectionRequested } from './rumorInjection.js';
-import { buildSecretsInjection } from '../llm/secretsInjection.js';
-import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js';
-import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js';
-import { projectMoonStrips } from '../lib/moonIdentity.js';
-import { getMoonConfig } from '../data/moons.js';
-import { buildNagerHolidayPromptBlock } from '../data/nagerDate.js';
-import { dlog } from "../lib/debug.js";
-import { parseCurrentCalendarDate } from '../lib/calendarMath.js';
+} from '../settings.js?v=1.4.6';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { captureAmbientRiskDelivery } from './ambientRiskInjection.js?v=1.4.6';
+import { buildRumorInjection, warmRumorInjection, rumorInjectionRequested } from './rumorInjection.js?v=1.4.6';
+import { buildSecretsInjection } from '../llm/secretsInjection.js?v=1.4.6';
+import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js?v=1.4.6';
+import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js?v=1.4.6';
+import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
+import { getMoonConfig } from '../data/moons.js?v=1.4.6';
+import { buildNagerHolidayPromptBlock } from '../data/nagerDate.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { parseCurrentCalendarDate } from '../lib/calendarMath.js?v=1.4.6';
 
 // ── Role string → numeric mapper ──────────────────────────────────────────
 
@@ -126,7 +126,7 @@ export function buildInjectionBlock(chatId, includeRumor = true) {
     if (day) {
         const dayBlock = buildCurrentDayBlock(day, chatId, mode);
         if (dayBlock) parts.push(dayBlock);
-        const severeWeather = getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0);
+        const severeWeather = day ? getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0, mode) : '';
         if (severeWeather) parts.push(severeWeather);
     }
 
@@ -424,7 +424,7 @@ function buildInjectionBlockWithState(chatId, includeRumor = true) {
             const day = getCurrentDay(chatId);
             const dayBlock = buildCurrentDayBlock(day, chatId, mode);
             if (dayBlock) parts.push(dayBlock);
-        const severeWeather = getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0);
+        const severeWeather = day ? getWeatherNarrativeContext(chatId, day.elapsedStoryDays || 0, mode) : '';
         if (severeWeather) parts.push(severeWeather);
             const forecast   = getForecast(chatId);
             const moonPhases = getMoonPhases(chatId);

@@ -1,11 +1,12 @@
+import * as snapshotStorage from './storage.js?v=1.4.6';
 // Narrow read-only interface for the dedicated rumor request. Only
 // the data-side projector sees notebook objects; no raw chat/HI is returned.
-import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity, readStoredAmbientRisk, isAmbientRiskPromptCurrent } from './storage.js';
-import { getSettingContext, getSettingContextProfiles } from './worldState.js';
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { getRumorControls } from './rumorMill.js';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js';
-import { projectRumorRecords } from './rumorProjection.js';
+import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity, readStoredAmbientRisk, isAmbientRiskPromptCurrent } from './storage.js?v=1.4.6';
+import { getSettingContext, getSettingContextProfiles } from './worldState.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { getRumorControls } from './rumorMill.js?v=1.4.6';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
+import { projectRumorRecords } from './rumorProjection.js?v=1.4.6';
 export async function captureRumorSources(chatId) {
     const scope=captureChatScope();
     if (!scope || scope.chatId!==String(chatId)) throw new Error('Active chat changed.');
@@ -19,7 +20,7 @@ export async function captureRumorSources(chatId) {
     if(!isRumorExposureDurable(chatId))controls.secretPermissions={};
     // Do not turn an unavailable ART record into a failure of ordinary gossip.
     let art=null;
-    const pending=()=>Object.values(getChatData(chatId,'snapshots')||{}).some(x=>x?.pendingDayAdvance||x?.pendingTimeSkip);
+    const pending=()=>(snapshotStorage.hasPendingStorySnapshot?snapshotStorage.hasPendingStorySnapshot(chatId):Object.values(getChatData(chatId,'snapshots')||{}).some(x=>x?.pendingDayAdvance||x?.pendingTimeSkip));
     if(isAmbientRiskPromptCurrent(chatId)&&!pending())try{art=readStoredAmbientRisk(chatId);}catch{}
     const artBaseline=JSON.stringify(art);
     const artCurrent=()=>{try{return isAmbientRiskPromptCurrent(chatId)&&!pending()&&JSON.stringify(readStoredAmbientRisk(chatId))===artBaseline;}catch{return false;}};

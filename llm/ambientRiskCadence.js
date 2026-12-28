@@ -1,13 +1,14 @@
+import * as snapshotStorage from '../data/storage.js?v=1.4.6';
 // Optional, narrow resolution proposals inside the existing World/Community cadence.
 // No new request, no transcript reads by the ART simulator, no direct scanner writes.
-import {readAmbientRiskView,commitAmbientThreatResolutions} from '../data/ambientRiskStorage.js';
-import {getChatData,readStoredRiskCommunities} from '../data/storage.js';
-import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js';
-import {makePrivateProjectionFilter} from '../data/rumorPrivacy.js';
-import {currentEvidenceFloor} from './characterLibraryCadence.js';
-import {prepareEvidence} from './characterLibraryProposals.js';
-import {threatLabel} from '../data/ambientRiskThreats.js';
-import {CATEGORY_TYPES} from '../data/ambientRiskSchema.js';
+import {readAmbientRiskView,commitAmbientThreatResolutions} from '../data/ambientRiskStorage.js?v=1.4.6';
+import {getChatData,readStoredRiskCommunities} from '../data/storage.js?v=1.4.6';
+import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.6';
+import {makePrivateProjectionFilter} from '../data/rumorPrivacy.js?v=1.4.6';
+import {currentEvidenceFloor} from './characterLibraryCadence.js?v=1.4.6';
+import {prepareEvidence} from './characterLibraryProposals.js?v=1.4.6';
+import {threatLabel} from '../data/ambientRiskThreats.js?v=1.4.6';
+import {CATEGORY_TYPES} from '../data/ambientRiskSchema.js?v=1.4.6';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const normalize=x=>String(x??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const contains=(s,x)=>(' '+normalize(s)+' ').includes(' '+normalize(x)+' ');
@@ -105,10 +106,11 @@ export async function captureThreatCadence(chatId,{day,messages,rangeStart,range
         if(!Array.isArray(messages)||!Number.isSafeInteger(rangeStart)||rangeStart<0||!Number.isSafeInteger(rangeEnd)||rangeEnd-rangeStart!==messages.length||rangeEnd!==currentCount||!validate()||getActiveStoryOperation(chatId))return null;
         const bundle=readAmbientRiskView(chatId),communities=readStoredRiskCommunities(chatId);
         if(!bundle?.controls.enabled||bundle.state.cursor!==day)return null;
-        const epoch=getStoryOperationEpoch(chatId),snapshots=getChatData(chatId,'snapshots'),notebook=getChatData(chatId,'notebook');
+        const view=snapshotStorage.captureStorySnapshotView?.(chatId,['pendingDayAdvance','pendingTimeSkip','worldStateSnapshot','characterNarrativeCount']);
+        const epoch=getStoryOperationEpoch(chatId),snapshots=view?.rows??getChatData(chatId,'snapshots'),notebook=getChatData(chatId,'notebook');
         const floor=currentEvidenceFloor(day,snapshots,warmupFloor);
         if(floor===null||floor>=rangeEnd)return null;
-        const candidate=(bundle.state.threats??[]).filter(t=>['active','dormant'].includes(t.status)&&t.template.lifecycleType==='resolutionDependent'&&t.startDay<day);
+        const candidate=(bundle.state.threats??[]).filter(t=>!t.hazardOwnedOrigin&&['active','dormant'].includes(t.status)&&t.template.lifecycleType==='resolutionDependent'&&t.startDay<day);
         const privateFilter=makePrivateProjectionFilter(notebook);
         const safe=text=>privateFilter(text)&&rumorGuard.inspect({text,kind:'fact'}).ok;
         const all=candidate.map(t=>({id:t.id,label:threatLabel(t),category:CATEGORY_TYPES[t.type].label,organization:t.organizationId?communities.find(g=>g.communityId===t.organizationId&&!g.excluded)?.label??null:null,scoped:!!t.organizationId}));
@@ -121,7 +123,7 @@ export async function captureThreatCadence(chatId,{day,messages,rangeStart,range
         // Reuse the labeled world-evidence IDs; bound the optional resolution packet.
         const table=Object.fromEntries(Object.entries(extracted).slice(-48));
         if(!Object.keys(table).length||!Object.keys(coverage).length||Object.keys(coverage).length>60)return null;
-        const valid=()=>validate()&&!getActiveStoryOperation(chatId)&&epoch===getStoryOperationEpoch(chatId)&&same(getChatData(chatId,'snapshots'),snapshots)&&same(getChatData(chatId,'notebook'),notebook)&&same(readAmbientRiskView(chatId),bundle)&&same(readStoredRiskCommunities(chatId),communities);
+        const valid=()=>validate()&&!getActiveStoryOperation(chatId)&&epoch===getStoryOperationEpoch(chatId)&&(view?view.validate():same(getChatData(chatId,'snapshots'),snapshots))&&same(getChatData(chatId,'notebook'),notebook)&&same(readAmbientRiskView(chatId),bundle)&&same(readStoredRiskCommunities(chatId),communities);
         if(!valid())return null;
         return {
             prompt:'\nOPTIONAL PERSISTENT THREAT RESOLUTION: Preserve original keys. Add "threatResolutions": [] (max 4). Resolve only when current public narration directly states the offered recurring condition itself has ended, e.g. "The recurring financial setback has ended." For organization scope the exact organization must be part of the subject, e.g. "The ongoing institutional scrutiny of Harbor School has concluded." A credible established record may explicitly confirm that same direct assertion. A briefing, meeting, conversation, inquiry or related entity ending is not the condition ending. Assess EVERY listed current narrator M-number for this threat: terminal = direct compatible conclusion (other clauses independently unrelated); unrelated = all clauses explicitly independent; conflict = continuing, recurring, or contradictory; unknown = any ambiguous, mixed, indirect, or unsupported evidence. Return [] for any conflict or unknown. No silence, dialogue, rumor, speculation, private evidence, forecast or temporary interruption. Each proposal must be {id,ref,quote,assessment:{terminal:["M3"],unrelated:["M4"],conflict:[],unknown:[]}}. Use the exact whole sentence and M-number; assign each listed current source exactly once, including the cited ref in terminal. Do not classify silence or an unrecognized reference as unrelated. Never invent a source or identify an offender. No changes to odds or incidents.\nEligible threat references: '+JSON.stringify(offered)+'\nEligible narrative source IDs: '+Object.keys(table).join(', ')+'\nAll current narrator IDs requiring assessment: '+Object.keys(coverage).join(', ')+'\n',

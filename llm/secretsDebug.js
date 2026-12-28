@@ -12,15 +12,15 @@
 //   • validateSecrets(chatId) → array of validation warnings
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.3.92';
-import { getAllSecrets } from '../data/notebook.js';
-import { rankSecrets } from './secretsScoring.js';
-import { getSceneContext, getSidecarState } from './secretsSidecar.js';
-import { buildAliasRegistry } from '../data/aliasRegistry.js';
+import { getChatId } from '../utils.js?v=1.4.6';
+import { getAllSecrets } from '../data/notebook.js?v=1.4.6';
+import { rankSecrets } from './secretsScoring.js?v=1.4.6';
+import { getSceneContext, getSidecarState } from './secretsSidecar.js?v=1.4.6';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
 import {
     getInjectionThreshold, getSecretBudgetTokens,
     getMaxSecretsInjected, getSidecarScanRange
-} from '../settings.js';
+} from '../settings.js?v=1.4.6';
 
 /**
  * Build a full human-readable debug report of the current secrets scoring state.

@@ -1,14 +1,15 @@
+import {isNaturalHazardOwnedText,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.6';
 // CP1: detached, deterministic daily candidate evaluator. Native storage,
 // chronology transactions, skip reservoir, approval UI and PT simulation are
 // intentionally not wired. Only narrow, day-valid input projections are read.
 import { CATEGORY_TYPES, SCOPES, SEVERITIES, LIMITS, dayNumber, normalizeControls,
-    normalizeState, normalizeProjections, isActiveIncident, capacity } from './ambientRiskSchema.js';
-import { randomUnit, weightedChoice, occurrenceKey } from './ambientRiskRandom.js';
-import { choosePresetEvent } from './ambientRiskPresets.js';
-import {advanceThreats,linkOrStartThreat,threatMultiplier,organizationThreatMultiplier,applyThreatDecisions} from './ambientRiskThreats.js';
-import { SUSCEPTIBILITY } from './characterLibrarySchema.js';
+    normalizeState, normalizeProjections, isActiveIncident, capacity } from './ambientRiskSchema.js?v=1.4.6';
+import { randomUnit, weightedChoice, occurrenceKey } from './ambientRiskRandom.js?v=1.4.6';
+import { choosePresetEvent } from './ambientRiskPresets.js?v=1.4.6';
+import {advanceThreats,linkOrStartThreat,threatMultiplier,organizationThreatMultiplier,applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.6';
+import { SUSCEPTIBILITY } from './characterLibrarySchema.js?v=1.4.6';
 
-const enabled = c => c.enabled && !c.excluded && c.weight > 0;
+const enabled = c => c.enabled && !c.excluded && c.weight > 0 && !hazardOwnedRiskCategory(c);
 const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
 const intDraw = (a,b,u) => a + Math.floor((b-a+1)*u);
 const range = {minor:[1,3],moderate:[4,14],severe:[15,60],critical:[15,60]};
@@ -127,6 +128,8 @@ export function evaluateDay({state:rawState,controls:rawControls,day,characters=
     const key=occurrenceKey(state.seed,day);
     if(suppressed.has(key))return finish(null,'suppressed');
     const category=weightedChoice(dist.rows,x=>x.effective,draw('category')).category;
+    const safeNames=(category.eventNames??[]).filter(n=>!isNaturalHazardOwnedText(n));
+    if((category.eventNames?.length&&!safeNames.length)||isNaturalHazardOwnedText(category.displayLabel)||isNaturalHazardOwnedText(category.scenarioHint))return finish(null,'noCategory');
     const selected=selectTarget(category,controls,projections,next,day,mode,draw);
     if(!selected)return finish(null,'noEligibleScope');
     const {scope,target,targetId}=selected;
@@ -148,7 +151,7 @@ export function evaluateDay({state:rawState,controls:rawControls,day,characters=
     }
     // Purpose-separated draw: no changes to master/category/severity/outcome RNG.
     const event=choosePresetEvent(category,draw('preset-event',category.categoryId,category.presetGenre));
-    const eventName=category.eventNames?.length?category.eventNames[Math.floor(draw('generated-event-name',category.categoryId)*category.eventNames.length)]:null;
+    const eventName=safeNames.length?safeNames[Math.floor(draw('generated-event-name',category.categoryId)*safeNames.length)]:null;
     const flavor={...(event?{presetEvent:event.key,scenarioHint:event.cue}:{}),...(eventName?{eventName}:{})};
     return finish({...flavor,...Object.fromEntries(["scenarioHint","backgroundRole","backgroundRoles"].filter(k=>Object.hasOwn(category,k)).map(k=>[k,category[k]])),id:key,occurrenceKey:key,elapsedDay:day,categoryId:category.categoryId,type:category.type,severity,scope,targetId,outcomeClass,recoveryEndDay,status,deliveryState:opportunity?'opportunity':'offscreen',conditionalSuccess,createdConfigRevision:controls.revision},'incident');
 }

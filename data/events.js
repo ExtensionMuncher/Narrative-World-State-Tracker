@@ -32,13 +32,13 @@ import {
     getChatData,
     setChatData,
     mutateChatData
-} from './storage.js';
+} from './storage.js?v=1.4.6';
 
-import { getCurrentDay, getCalendarConfig } from './worldState.js';
-import { extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, parseCurrentCalendarDate, monthLengthsFor, weekdayIndexFromDisplay } from '../lib/calendarMath.js';
-import { getNotebook } from './notebook.js';
-import { dlog } from "../lib/debug.js";
-import { getChatId } from '../utils.js?v=1.3.92';
+import { getCurrentDay, getCalendarConfig } from './worldState.js?v=1.4.6';
+import { extractYearFromText, dateFromDayCount, resolveScheduledElapsedWindow, parseCurrentCalendarDate, monthLengthsFor, weekdayIndexFromDisplay } from '../lib/calendarMath.js?v=1.4.6';
+import { getNotebook } from './notebook.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
+import { getChatId } from '../utils.js?v=1.4.6';
 
 export const PERSISTENT_EVENT_TIER = 'persistent';
 export const MAX_ACTIVE_PERSISTENT_EVENTS = 3;
@@ -174,7 +174,7 @@ export function getStructuralTierForScheduledDate(chatId, scheduledDate) {
 export async function notifyHiddenIntentionsOfEventChange(chatId, event, reason, options = {}) {
     try {
         const actors = Array.isArray(event?.participants) ? [...event.participants] : [];
-        const { getHiddenIntention, updateHiddenIntention } = await import('./hiddenIntentions.js?v=1.3.92');
+        const { getHiddenIntention, updateHiddenIntention } = await import('./hiddenIntentions.js?v=1.4.6');
         for (const intentionId of (event?.sourceIntentionIds || [])) {
             const intention = getHiddenIntention(chatId, intentionId);
             if (!intention) continue;
@@ -184,7 +184,7 @@ export async function notifyHiddenIntentionsOfEventChange(chatId, event, reason,
                 : Array.from(new Set([...(intention.relatedEventIds || []), event.id])).filter(Boolean);
             await updateHiddenIntention(chatId, intention.id, { relatedEventIds: related });
         }
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.3.92');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.6');
         await markHiddenIntentionsDirty(chatId, actors, reason, { worldDirty: event?.isNPC !== true });
     } catch (e) {
         dlog('[NWST Events] Hidden Intentions event notice skipped:', e);
@@ -735,7 +735,7 @@ export async function promoteEventToSecret(chatId, eventId, options = {}) {
             `May be revealed when ${whoDoesNotKnow.length > 0 ? whoDoesNotKnow.join(' or ') : 'a relevant character'} discovers the truth about "${event.title}".`;
 
         // ── Create the secret in the Notebook ────────────────────────────
-        const { addSecret } = await import('./notebook.js');
+        const { addSecret } = await import('./notebook.js?v=1.4.6');
         const secret = await addSecret(chatId, {
             type: secretType,
             title: title,
@@ -793,8 +793,8 @@ async function inferKnowledgeDistribution(chatId, event) {
     try {
         if (getChatId() !== chatId) return null;
 
-        const { resolveProfile, generateWithProfile } = await import('../llm/connections.js');
-        const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js');
+        const { resolveProfile, generateWithProfile } = await import('../llm/connections.js?v=1.4.6');
+        const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js?v=1.4.6');
 
         const profile = resolveProfile('planningLLM');
         if (!profile) {
@@ -1115,7 +1115,7 @@ export async function removeEventWithSummary(chatId, eventId) {
             updatedDoNotForget.splice(0, updatedDoNotForget.length - 50);
         }
         notebook.core.doNotForget = updatedDoNotForget;
-        const { saveNotebook } = await import('./notebook.js');
+        const { saveNotebook } = await import('./notebook.js?v=1.4.6');
         await saveNotebook(chatId, notebook);
     } catch (e) {
         console.warn('[NWST Events] Failed to write removal summary to notebook (event still removed):', e);
@@ -1227,7 +1227,7 @@ export async function compactEventHorizon(chatId, thresholdDays = 0) {
         }
 
         notebook.core.doNotForget = updatedDoNotForget;
-        const { saveNotebook } = await import('./notebook.js');
+        const { saveNotebook } = await import('./notebook.js?v=1.4.6');
         await saveNotebook(chatId, notebook);
         await saveAllEvents(chatId, remaining);
 

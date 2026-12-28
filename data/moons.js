@@ -8,14 +8,14 @@
 // that predate this module, preserving every user's current configuration.
 // =============================================================================
 
-import { getSetting } from '../index.js';
+import { getSetting } from '../index.js?v=1.4.6';
 import {
     getChatData,
     setChatData,
     chatDataExists,
     DEFAULT_MOON_CONFIG,
     DEFAULT_MOON_PHENOMENON_OVERRIDES
-} from './storage.js';
+} from './storage.js?v=1.4.6';
 
 export const MOON_OVERRIDE_PHENOMENA = [
     { value: '🌕 Super Moon', label: 'Super Moon' },

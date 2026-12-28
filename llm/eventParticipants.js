@@ -13,10 +13,10 @@
 //   • Existing participants are preserved; completion only adds grounded names.
 // =============================================================================
 
-import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js';
-import { getAllCommunities } from '../data/communities.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
+import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.6';
+import { getAllCommunities } from '../data/communities.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
 
 const PARTICIPANT_BATCH_SIZE = 12;
 

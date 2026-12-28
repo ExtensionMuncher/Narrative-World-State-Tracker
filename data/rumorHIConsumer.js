@@ -1,14 +1,14 @@
 // Passive actor-scoped HI context. No chat access, actor discovery, provider
 // calls, rumor writes, or reverse dependency on Hidden Intentions.
-import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity } from './storage.js';
-import { getSettingContextProfiles } from './worldState.js';
-import { normalizeRumorMill, normalizeRumorControls, normalizeClaim } from './rumorSchema.js';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js';
-import { validSecretGrants, secretDependency } from './rumorProjection.js';
-import { isPotentiallyExposable, hasExposureReservation } from './rumorExposure.js';
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.3.92';
-import { isEnabled, isPaused } from '../settings.js';
-import { getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity } from './storage.js?v=1.4.6';
+import { getSettingContextProfiles } from './worldState.js?v=1.4.6';
+import { normalizeRumorMill, normalizeRumorControls, normalizeClaim } from './rumorSchema.js?v=1.4.6';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
+import { validSecretGrants, secretDependency } from './rumorProjection.js?v=1.4.6';
+import { isPotentiallyExposable, hasExposureReservation } from './rumorExposure.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { isEnabled, isPaused } from '../settings.js?v=1.4.6';
+import { getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
 
 export const HI_RUMOR_BUDGET=1200;
 const bytes=value=>new TextEncoder().encode(value).length;

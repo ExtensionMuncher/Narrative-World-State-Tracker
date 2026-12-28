@@ -1,4 +1,4 @@
-import { captureRumorReader, recordText } from './rumorReader.js';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
 /* eslint-disable */
 // =============================================================================
 // NWST Narrative Consistency — llm/narrativeConsistency.js
@@ -21,16 +21,16 @@ import { captureRumorReader, recordText } from './rumorReader.js';
 // so every run crashed silently inside its try/catch.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.3.92';
-import { buildAliasRegistry } from '../data/aliasRegistry.js';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
 import {
     getAllSecrets, addMysteryBullet, updateSecret,
     flagSecretForArchive, getSecretStatus
-} from '../data/notebook.js';
-import { resolveProfile, generateWithProfile } from './connections.js';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js';
-import { isEnabled, isPaused } from '../settings.js';
-import { dlog } from "../lib/debug.js";
+} from '../data/notebook.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { isEnabled, isPaused } from '../settings.js?v=1.4.6';
+import { dlog } from "../lib/debug.js?v=1.4.6";
 
 const CONSISTENCY_SYSTEM_PROMPT = `You audit a roleplay's hidden-knowledge state. You are given the recent messages and the full list of tracked secrets (each with who knows it and who must not know it). Compare the prose against the knowledge state and report ONLY genuine findings as JSON.
 

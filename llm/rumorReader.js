@@ -1,10 +1,10 @@
 // Existing readers only: no chat access and no provider calls.
-import { createRumorGuard } from './rumorGuard.js';
-import { getChatData } from '../data/storage.js';
-import { getSettingContextProfiles } from '../data/worldState.js';
-import { getNotebook } from '../data/notebook.js';
-import { captureChatScope, isChatScopeActive, nwstToast } from '../utils.js?v=1.3.92';
-import { getStoryOperationEpoch } from '../lib/storyOperationLock.js';
+import { createRumorGuard } from './rumorGuard.js?v=1.4.6';
+import { getChatData } from '../data/storage.js?v=1.4.6';
+import { getSettingContextProfiles } from '../data/worldState.js?v=1.4.6';
+import { getNotebook } from '../data/notebook.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive, nwstToast } from '../utils.js?v=1.4.6';
+import { getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
 
 export function captureRumorReader(chatId, {historical=false,genericPrompt=false,allowCompanion=false,sources={},validateContext=()=>true}={}) {
     const scope=captureChatScope(), epoch=getStoryOperationEpoch(chatId);

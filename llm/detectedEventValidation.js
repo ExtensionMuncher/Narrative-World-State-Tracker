@@ -1,5 +1,5 @@
-import {semanticAuthority} from './detectedSemanticAuthority.js';
-import {findDetectedEvidenceContexts, actionPolarity, normalizeEvidence, splitDetectedPropositions} from './detectedEvidenceContext.js';
+import {semanticAuthority} from './detectedSemanticAuthority.js?v=1.4.6';
+import {findDetectedEvidenceContexts, actionPolarity, normalizeEvidence, splitDetectedPropositions} from './detectedEvidenceContext.js?v=1.4.6';
 // Pure, side-effect-free guard for cadence-scanner event proposals.
 // Detection intentionally fails closed: a missed proposal can be added later,
 // while a recap admitted as a future Event corrupts the event horizon.

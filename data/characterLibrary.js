@@ -1,4 +1,4 @@
-import { individualMemberLabels, rosterLabels } from './characterIdentityAdmission.js';
+import { individualMemberLabels, rosterLabels } from './characterIdentityAdmission.js?v=1.4.6';
 // Character Library pure transaction core. All functions return detached
 // candidates; no storage, chat, DOM, scanner, or model access in CL1.
 import {
@@ -7,9 +7,9 @@ import {
     memberships, storyDay, record, defaultProfileControl,
     defaultCharacterLibraryState, defaultCharacterLibraryControls,
     normalizeCharacterLibraryState, normalizeCharacterLibraryControls,
-} from './characterLibrarySchema.js';
-import { toCanonicalId, aliasOverlapMatch } from './aliasRegistryCore.js';
-import { identityComparisonKeys, declaredOwnerKeys, explicitProfileOwnership } from './characterLibraryAliases.js';
+} from './characterLibrarySchema.js?v=1.4.6';
+import { toCanonicalId, aliasOverlapMatch } from './aliasRegistryCore.js?v=1.4.6';
+import { identityComparisonKeys, declaredOwnerKeys, explicitProfileOwnership } from './characterLibraryAliases.js?v=1.4.6';
 
 const unique = values => [...new Map(values.map(v=>[nameKey(v),v])).values()];
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);

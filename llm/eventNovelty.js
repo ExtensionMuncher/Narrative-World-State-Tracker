@@ -1,3 +1,4 @@
+import {isNaturalHazardFormationTitle} from '../data/hazardOwnership.js?v=1.4.6';
 // Pure forward-event validation shared by ordinary Event Generation and Time Skip.
 // The model is still responsible for creative planning; this module is a hard
 // boundary against the two corruption modes that have repeatedly escaped:
@@ -293,6 +294,7 @@ export function filterForwardNovelEvents(candidateEvents = [], referenceEvents =
             onReject?.(event, 'malformed');
             continue;
         }
+        if(event.npcOrigin!=='detected'&&event.origin!=='detected'&&isNaturalHazardFormationTitle(event.title)){onReject?.(event,'hazard_owned');continue;}
         const duplicateReference = findDuplicateEventCandidate(event, seenReferences);
         if (duplicateReference) {
             onReject?.(event, 'duplicate', { referenceEvent: duplicateReference });

@@ -7,8 +7,11 @@
 // already-decided system into atmospheric 7-day forecast prose.
 // =============================================================================
 
-import { getChatData, setChatData } from './storage.js';
-import { getCurrentDay } from './worldState.js';
+import { getChatData, setChatData, mutateChatData, captureWeatherWriteGuard } from './storage.js?v=1.4.6';
+import { prepareObservationAdvance, invalidateObservationContinuity, rebaseObservationRuntime, makeCommittedWeatherMarker, validateCommittedWeatherMarker, validateObservationRuntime, canonicalHazardProjection,formatHazardNarrative,formatHazardForecast,forecastHazardLabels } from './hazardObservations.js?v=1.4.6';
+import { getCurrentDay } from './worldState.js?v=1.4.6';
+import { captureChatScope } from '../utils.js?v=1.4.6';
+import { migrateWeatherAssessments, initializeWeatherAssessments } from './weatherAssessments.js?v=1.4.6';
 
 export const WEATHER_EVENT_DEFS = {
     severe_thunderstorm: {
@@ -167,7 +170,7 @@ function norm(s) { return String(s || '').trim().toLowerCase().replace(/[\s/-]+/
 function titleCase(s) { return String(s || '').replace(/_/g, ' ').replace(/\b\w/g, m => m.toUpperCase()); }
 
 export function makeDefaultWeatherProfile(name = 'Default Weather') {
-    return {
+    return initializeWeatherAssessments({
         id: `weather_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         name,
         climate: [],
@@ -181,7 +184,7 @@ export function makeDefaultWeatherProfile(name = 'Default Weather') {
         activeSystem: null,
         history: [],
         overrides: []
-    };
+    });
 }
 
 export function defaultWeatherProfilesState() {
@@ -189,17 +192,34 @@ export function defaultWeatherProfilesState() {
         enabled: false,
         affectForecast: true,
         showOnHome: true,
+        injectNaturalHazards: true,
         activeProfileId: null,
         profiles: []
     };
 }
 
+// Ephemeral read baselines are deliberately not serialized into chat metadata.
+const weatherWriteGuards = new WeakMap();
+function weatherGuard(state) {
+    const guard = weatherWriteGuards.get(state);
+    if (!guard || !guard()) throw new Error('Weather Profile state changed. Refresh and retry.');
+    return guard;
+}
+
 export function getWeatherProfilesState(chatId) {
+    const guard = captureWeatherWriteGuard(chatId);
     const raw = getChatData(chatId, 'weatherProfiles');
+    const state = normalizeWeatherProfilesState(raw);
+    weatherWriteGuards.set(state, guard);
+    return state;
+}
+
+export function normalizeWeatherProfilesState(raw) {
     const state = raw && typeof raw === 'object' && !Array.isArray(raw) ? clone(raw) : defaultWeatherProfilesState();
     state.enabled = state.enabled === true;
     state.affectForecast = state.affectForecast !== false;
     state.showOnHome = state.showOnHome !== false;
+    state.injectNaturalHazards = state.injectNaturalHazards !== false;
     state.profiles = (Array.isArray(state.profiles) ? state.profiles : [])
         .filter(p => p && typeof p === 'object' && !Array.isArray(p));
     state.profiles.forEach((p, index) => {
@@ -208,6 +228,7 @@ export function getWeatherProfilesState(chatId) {
         p.climate = Array.isArray(p.climate) ? p.climate : [];
         p.terrain = Array.isArray(p.terrain) ? p.terrain : [];
         p.characteristics = Array.isArray(p.characteristics) ? p.characteristics : [];
+        migrateWeatherAssessments(p);
         p.regionalHazards = normalizeRegionalHazards(p.regionalHazards);
         p.regionalHazardsSource = typeof p.regionalHazardsSource === 'string' ? p.regionalHazardsSource : 'legacy_neutral';
         p.regionalHazardsUpdatedAt = p.regionalHazardsUpdatedAt != null && Number.isFinite(Number(p.regionalHazardsUpdatedAt)) ? Number(p.regionalHazardsUpdatedAt) : null;
@@ -224,8 +245,10 @@ export function getWeatherProfilesState(chatId) {
     return state;
 }
 
-export async function saveWeatherProfilesState(chatId, state) {
-    await setChatData(chatId, 'weatherProfiles', state);
+export async function saveWeatherProfilesState(chatId, state, extraGuard = null, {restoreRuntime=false}={}) {
+    const guard=weatherGuard(state);
+    if(!restoreRuntime)invalidateObservationContinuity(getChatData(chatId,'weatherProfiles'),state);
+    await setChatData(chatId, 'weatherProfiles', state, () => guard() && (!extraGuard || extraGuard()));
 }
 
 export function getActiveWeatherProfile(chatId) {
@@ -237,8 +260,12 @@ export async function upsertWeatherProfile(chatId, profile, { activate = true } 
     const state = getWeatherProfilesState(chatId);
     const idx = state.profiles.findIndex(p => p.id === profile.id);
     const normalized = clone(profile);
-    if (idx >= 0) state.profiles[idx] = normalized;
-    else state.profiles.push(normalized);
+    // This is a profile/config entry point, not an import or timeline writer.
+    delete normalized.naturalHazardRuntime;
+    if (idx >= 0) {
+        if(Object.hasOwn(state.profiles[idx],'naturalHazardRuntime'))normalized.naturalHazardRuntime=clone(state.profiles[idx].naturalHazardRuntime);
+        state.profiles[idx] = normalized;
+    } else state.profiles.push(normalized);
     if (activate) state.activeProfileId = normalized.id;
     await saveWeatherProfilesState(chatId, state);
     return normalized;
@@ -447,8 +474,24 @@ function systemFromOverride(override) {
     };
 }
 
-export function prepareSevereWeatherAdvance(chatId, { targetElapsedDay, season, dayCount }) {
+export function prepareSevereWeatherAdvance(chatId, inputs) {
     const state = getWeatherProfilesState(chatId);
+    const prepared = prepareV1Weather(state, chatId, inputs);
+    if(Number.isSafeInteger(inputs.fromElapsedDay)&&inputs.targetElapsedDay>inputs.fromElapsedDay){
+        if(prepared.state===state)prepared.state=clone(state);
+        const scope=captureChatScope();
+        const ownerId=scope?.chatId===String(chatId)&&scope.ownerId&&scope.ownerId!=='unknown-character'?JSON.stringify([scope.ownerType,scope.ownerId,scope.chatId,scope.metadataIntegrity]):null;
+        const observed=prepareObservationAdvance(state,prepared.state,{...inputs,ownerId,isActiveSystem:(system,d)=>Number.isSafeInteger(system?.startsElapsedDay)&&Number.isFinite(system?.durationHours)&&system.durationHours>0&&['rng','override'].includes(system.source)&&activeSystemStatus(system,d)==='active'});
+        prepared.changed=prepared.changed||observed;
+        Object.defineProperty(prepared,'targetDayGuard',{value:()=>getCurrentDay(chatId)?.elapsedStoryDays===inputs.targetElapsedDay});
+    }
+    weatherWriteGuards.set(prepared.state, weatherWriteGuards.get(state));
+    // Read-only assertion, not part of the serialized deterministic result.
+    Object.defineProperty(prepared, 'assertCurrent', {value: () => weatherGuard(prepared.state)});
+    return prepared;
+}
+
+function prepareV1Weather(state, chatId, { targetElapsedDay, season, dayCount }) {
     if (!state.enabled) return { state, changed: false, system: null, status: 'disabled', toast: '' };
     const profile = state.profiles.find(p => p.id === state.activeProfileId);
     if (!profile) return { state, changed: false, system: null, status: 'no-profile', toast: '' };
@@ -529,7 +572,44 @@ export function prepareSevereWeatherAdvance(chatId, { targetElapsedDay, season, 
 }
 
 export async function commitPreparedWeather(chatId, prepared) {
-    if (prepared?.state && prepared.changed) await saveWeatherProfilesState(chatId, prepared.state);
+    if (!prepared?.state) return;
+    const baseline = weatherGuard(prepared.state);
+    const guard=()=>baseline()&&(!prepared.targetDayGuard||prepared.targetDayGuard());
+    if(!guard())throw Error('Weather chronology changed before commit.');
+    if (prepared.changed) await saveWeatherProfilesState(chatId, prepared.state, guard);
+    // A no-formation result can also have stale forecast constraints. Validate
+    // at the same queue head, without a native save or change to the RNG stream.
+    else await mutateChatData(chatId, 'weatherProfiles', () => undefined, guard);
+}
+
+export async function restoreWeatherRuntime(chatId, snapshot, committed) {
+    const current = getWeatherProfilesState(chatId);
+    const runtime = weatherRuntimeFingerprint;
+    let changed = false;
+    for (const original of snapshot?.profiles || []) {
+        const after = committed?.profiles?.find(p => p.id === original.id);
+        if (!after || runtime(original) === runtime(after)) continue;
+        const profile = current.profiles.find(p => p.id === original.id);
+        if (!profile) continue; // never resurrect a deleted region
+        if (runtime(profile) !== runtime(after)) throw new Error('Weather runtime changed during rollback; recover the pending story boundary.');
+        profile.activeSystem = clone(original.activeSystem || null);
+        profile.history = clone(original.history || []);
+        restoreHazardObservationRuntime(profile,original);
+        changed = true;
+    }
+    if (changed) await saveWeatherProfilesState(chatId, current, null, {restoreRuntime:true});
+}
+
+export const weatherRuntimeFingerprint=p=>JSON.stringify([p?.activeSystem||null,p?.history||[],p?.naturalHazardRuntime??null]);
+export function restoreHazardObservationRuntime(profile,saved) {
+    if(Object.hasOwn(saved||{},'naturalHazardRuntime'))profile.naturalHazardRuntime=clone(saved.naturalHazardRuntime);
+    else if(validateObservationRuntime(profile.naturalHazardRuntime,profile.id))delete profile.naturalHazardRuntime;
+}
+export function captureCurrentObservationContext(chatId,elapsedDay) {
+    const state=getWeatherProfilesState(chatId);
+    const p=state.enabled&&state.profiles.find(x=>x.id===state.activeProfileId);
+    const guard=weatherWriteGuards.get(state);
+    return {enabled:!!p,make:(text,typed)=>p&&guard()?makeCommittedWeatherMarker(p.naturalHazardRuntime,p.id,elapsedDay,text,typed):null,retain:day=>p&&guard()&&day?.elapsedStoryDays===elapsedDay?validateCommittedWeatherMarker(p.naturalHazardRuntime,p.id,day):null,validate:guard};
 }
 
 export function getWeatherProfileForecastContext(chatId) {
@@ -556,7 +636,7 @@ export function getSevereWeatherConstraint(chatId, currentElapsedDay = null) {
     if (!p) return '';
     const elapsed = Number.isFinite(currentElapsedDay) ? currentElapsedDay : (getCurrentDay(chatId)?.elapsedStoryDays || 0);
     const system = projectedWeatherSystem(p, elapsed);
-    return system ? formatSystemConstraint(system, elapsed, p) : '';
+    return formatSystemConstraint(system, elapsed, p);
 }
 
 // Read-only projection shared by forecast, Home and narrative; never rolls RNG.
@@ -571,19 +651,24 @@ function projectedWeatherSystem(profile, elapsed) {
     return upcoming ? systemFromOverride(upcoming) : null;
 }
 
-export function getWeatherNarrativeContext(chatId, elapsed) {
+const hazardDomainsEnabled=p=>Object.values(p?.naturalHazards?.domains??{}).some(d=>d?.enabled===true);
+export function getWeatherNarrativeContext(chatId, elapsed, mode='combined') {
     const state = getWeatherProfilesState(chatId);
-    if (!state.enabled || !state.affectForecast) return '';
+    if (!state.enabled) return '';
     const profile = state.profiles.find(p => p.id === state.activeProfileId);
     if (!profile) return '';
-    const system = projectedWeatherSystem(profile, elapsed);
-    if (!system) return '';
-    const status = activeSystemStatus(system, elapsed);
-    const delta = system.startsElapsedDay - elapsed;
-    const timing = status === 'upcoming' ? `begins in ${delta} day(s); not active yet`
-        : status === 'recovery' ? 'active phase ended; recovery conditions remain'
-        : `active today${system.startsElapsedDay === elapsed && system.timeOfDay !== 'all day' ? ' (' + system.timeOfDay + ')' : ''}`;
-    return `Severe weather (authoritative over ordinary weather prose): ${system.severity} ${system.label}; ${timing}. Honor this timing; do not advance the system yourself.`;
+    const system = state.affectForecast ? projectedWeatherSystem(profile, elapsed) : null;
+    let legacy='';
+    if(system){
+        const status = activeSystemStatus(system, elapsed);
+        const delta = system.startsElapsedDay - elapsed;
+        const timing = status === 'upcoming' ? `begins in ${delta} day(s); not active yet`
+            : status === 'recovery' ? 'active phase ended; recovery conditions remain'
+            : `active today${system.startsElapsedDay === elapsed && system.timeOfDay !== 'all day' ? ' (' + system.timeOfDay + ')' : ''}`;
+        legacy=`Severe weather (authoritative over ordinary weather prose): ${system.severity} ${system.label}; ${timing}. Honor this timing; do not advance the system yourself.`;
+    }
+    const natural=state.injectNaturalHazards!==false?formatHazardNarrative(canonicalHazardProjection(profile,elapsed),elapsed,mode,hazardDomainsEnabled(profile)):'';
+    return [legacy,natural].filter(Boolean).join('\n');
 }
 
 // Rebase only elapsed coordinates; keep IDs, types, configuration and durations.
@@ -591,6 +676,7 @@ export function rebaseWeatherProfiles(raw, delta) {
     const next = clone(raw ?? null);
     for (const profile of (Array.isArray(next?.profiles) ? next.profiles : [])) {
         if (!profile || typeof profile !== 'object') continue;
+        if(Object.hasOwn(profile,'naturalHazardRuntime'))profile.naturalHazardRuntime=rebaseObservationRuntime(profile.naturalHazardRuntime,profile.id,delta);
         for (const system of [profile.activeSystem, ...(Array.isArray(profile.history) ? profile.history : [])]) {
             if (!system) continue;
             for (const field of ['startsElapsedDay', 'generatedElapsedDay', 'endedElapsedDay']) {
@@ -605,9 +691,10 @@ export function rebaseWeatherProfiles(raw, delta) {
 }
 
 export function formatSystemConstraint(system, elapsedDay, profile = null) {
-    if (!system) return '';
+    const natural=profile?formatHazardForecast(canonicalHazardProjection(profile,elapsedDay),elapsedDay,hazardDomainsEnabled(profile)):'';
+    if (!system) return natural;
     const status = activeSystemStatus(system, elapsedDay);
-    if (status === 'expired') return '';
+    if (status === 'expired') return natural;
     const startsIn = Number(system.startsElapsedDay || 0) - elapsedDay;
     const activeDays = Math.max(1, Math.ceil((system.durationHours || 1) / 24));
     let timing = startsIn > 0 ? `Begins in ${startsIn} day${startsIn === 1 ? '' : 's'}` : (status === 'recovery' ? 'Active phase has ended; lingering recovery conditions remain' : 'Active now');
@@ -622,7 +709,7 @@ export function formatSystemConstraint(system, elapsedDay, profile = null) {
         `Recovery / lingering effects: ${system.recoveryDays || 0} day(s)`,
         system.effects?.length ? `Likely effects: ${system.effects.join(', ')}` : '',
         system.customDescription ? `Override notes: ${system.customDescription}` : '',
-        'The 7-day forecast MUST honor this system. Build plausible lead-in conditions before arrival and plausible recovery afterward. Do not replace, move, erase, or invent a different severe-weather type.'
+        'The 7-day forecast MUST honor this system. Build plausible lead-in conditions before arrival and plausible recovery afterward. Do not replace, move, erase, or invent a different severe-weather type.',natural
     ].filter(Boolean).join('\n');
 }
 
@@ -633,7 +720,10 @@ export function getWeatherHomeStatus(chatId) {
     if (!p) return { profileName: '', text: 'Severe weather enabled, but no Weather Profile is selected.', icon: '🌩️' };
     const elapsed = getCurrentDay(chatId)?.elapsedStoryDays || 0;
     const system = projectedWeatherSystem(p, elapsed);
-    if (!system) return { profileName: p.name, text: 'No severe weather active.', icon: '🌤️' };
+    const hazards=canonicalHazardProjection(p,elapsed);
+    const natural=hazards.slice(0,4).map(x=>x.severity+' '+x.label+' · '+(x.phase==='recovery'?'recovery':'observed')).join('; ')+(hazards.length>4?' · +'+(hazards.length-4)+' more in Settings':'');
+    const forecastHazards=state.affectForecast&&hazards.length?Array.from({length:7},(_,i)=>forecastHazardLabels(hazards,elapsed,i)):null;
+    if (!system) return { profileName: p.name, text: natural||(hazardDomainsEnabled(p)&&p.naturalHazardRuntime&&!validateObservationRuntime(p.naturalHazardRuntime,p.id)?'Natural hazard timeline unavailable.':'No severe weather active.'), icon: natural?'⚠️':'🌤️',...(forecastHazards?{forecastHazards}:{}) };
     const status = activeSystemStatus(system, elapsed);
     const delta = Number(system.startsElapsedDay || 0) - elapsed;
     let text = `${system.severity} ${system.label}`;
@@ -641,7 +731,7 @@ export function getWeatherHomeStatus(chatId) {
     else if (status === 'recovery') text += ' · recovery conditions';
     else text += ' · active';
     if (system.source === 'override') text += ' · override';
-    return { profileName: p.name, text, icon: system.icon || '⚠️' };
+    return { profileName: p.name, text: [text,natural].filter(Boolean).join(' · '), icon: system.icon || '⚠️',...(forecastHazards?{forecastHazards}:{}) };
 }
 
 export function profileSummary(profile) {
