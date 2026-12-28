@@ -33,10 +33,10 @@
 // occurrence math below rests on that.
 // =============================================================================
 
-import { getAllEvents, addEvent } from './events.js?v=1.4.6';
-import { getCurrentDay, getCalendarConfig } from './worldState.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
-import { monthLengthsFor, parseCurrentCalendarDate, weekdayIndexFromDisplay, dateFromDayCount, daysBetweenCalendarDates, extractYearFromText, calendarDateForBaseMonthDay, dayOfYearFor } from '../lib/calendarMath.js?v=1.4.6';
+import { getAllEvents, addEvent } from './events.js?v=1.4.7';
+import { getCurrentDay, getCalendarConfig } from './worldState.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
+import { monthLengthsFor, parseCurrentCalendarDate, weekdayIndexFromDisplay, dateFromDayCount, daysBetweenCalendarDates, extractYearFromText, calendarDateForBaseMonthDay, dayOfYearFor } from '../lib/calendarMath.js?v=1.4.7';
 
 /**
  * Category registry: key → { label, chip }. The chip renders on the event

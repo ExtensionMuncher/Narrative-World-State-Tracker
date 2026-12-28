@@ -1,13 +1,13 @@
 // INIT-CP4: isolated historical discovery, using existing stable-ID admission
 // and the native paired carrier. Ordinary cadence authority remains unchanged.
-import { prepareInitializationEvidence, applyCharacterProposals, initializationAliasEvidence, profilePrompt } from './characterLibraryProposals.js?v=1.4.6';
-import { projectLegacyIdentitySources, seedLegacyCharacterBundle } from '../data/characterLibraryPersistence.js?v=1.4.6';
-import { listCharacterProfiles } from '../data/characterLibrary.js?v=1.4.6';
-import { identityComparisonKeys } from '../data/characterLibraryAliases.js?v=1.4.6';
-import { nameKey, CHARACTER_LIMITS, record } from '../data/characterLibrarySchema.js?v=1.4.6';
-import { automaticIndividual, rosterLabels } from '../data/characterIdentityAdmission.js?v=1.4.6';
-import { maintainCommunityIdentities, hasAuthoritativeMembershipRole, applyAutomaticMembershipRoles, communityAutomatic } from '../data/communityMembership.js?v=1.4.6';
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
+import { prepareInitializationEvidence, applyCharacterProposals, initializationAliasEvidence, profilePrompt } from './characterLibraryProposals.js?v=1.4.7';
+import { projectLegacyIdentitySources, seedLegacyCharacterBundle } from '../data/characterLibraryPersistence.js?v=1.4.7';
+import { listCharacterProfiles } from '../data/characterLibrary.js?v=1.4.7';
+import { identityComparisonKeys } from '../data/characterLibraryAliases.js?v=1.4.7';
+import { nameKey, CHARACTER_LIMITS, record } from '../data/characterLibrarySchema.js?v=1.4.7';
+import { automaticIndividual, rosterLabels } from '../data/characterIdentityAdmission.js?v=1.4.7';
+import { maintainCommunityIdentities, hasAuthoritativeMembershipRole, applyAutomaticMembershipRoles, communityAutomatic } from '../data/communityMembership.js?v=1.4.7';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.7';
 
 export const DISCOVERY_PROMPT = `Initialize Character Library from historical narrative evidence only. Dedicated discovery: inspect Narration AND Dialogs, including attributed speakers. An attributable public speaker establishes that individual's presence, not the truth of their utterance. Never infer facts about named third parties from dialogue, role labels, private thoughts, secrets, rumors, hypotheticals, invented background/filler or crowds. Use complete exact supplied quotes and refs; do not reconstruct text. Identify distinct named individuals or genuinely recurring unnamed individuals (two independent observations). Return only JSON:
 {"characterProposals":[{"id":null,"name":"Mara Ives","identityKind":"individual","field":"identity","value":"Mara Ives","ref":"M1","quote":"Mara Ives said, \\"Hello.\\""},{"id":null,"name":"Mara Ives","field":"alias","value":"Mara","ref":"M2","quote":"Mara Ives is also known as Mara."}],"affiliations":[{"name":"Mara Ives","communityId":"existing community ID","role":"captain","ref":"M3","quote":"Mara Ives is the captain of Harbor Guild."}]}

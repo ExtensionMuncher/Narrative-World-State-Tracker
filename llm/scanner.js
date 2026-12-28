@@ -1,12 +1,12 @@
-import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain} from './initializationRecovery.js?v=1.4.6';
-import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT, detectedTimingContextSignature} from './detectedEventTiming.js?v=1.4.6';
-import { makePublicContinuityAdmission, admitsPublicEvent } from './publicContinuity.js?v=1.4.6';
-import { scannerHandoffPending, deferScannerHandoff } from '../lib/scannerHandoff.js?v=1.4.6';
-import { runInitialization, isInitializationRunning, ownsInitialization, captureInitializationBoundary } from './initialization.js?v=1.4.6';
-import { readerNarrativeSources } from './rumorGuard.js?v=1.4.6';
-import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
-import { hasExplicitNarrativeEvidence } from './persistentEvidence.js?v=1.4.6';
+import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain} from './initializationRecovery.js?v=1.4.7';
+import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT, detectedTimingContextSignature} from './detectedEventTiming.js?v=1.4.7';
+import { makePublicContinuityAdmission, admitsPublicEvent } from './publicContinuity.js?v=1.4.7';
+import { scannerHandoffPending, deferScannerHandoff } from '../lib/scannerHandoff.js?v=1.4.7';
+import { runInitialization, isInitializationRunning, ownsInitialization, captureInitializationBoundary } from './initialization.js?v=1.4.7';
+import { readerNarrativeSources } from './rumorGuard.js?v=1.4.7';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.7';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.7';
+import { hasExplicitNarrativeEvidence } from './persistentEvidence.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Message Scanner — llm/scanner.js
@@ -24,31 +24,31 @@ import { hasExplicitNarrativeEvidence } from './persistentEvidence.js?v=1.4.6';
 // normal missed/resolved → compaction lifecycle, so nothing is deleted outright.
 // =============================================================================
 
-import { generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js?v=1.4.6';
-import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
-import { getTrackedEvents, getAllEvents } from '../data/events.js?v=1.4.6';
-import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js?v=1.4.6';
-import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js?v=1.4.6';
-import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js?v=1.4.6';
-import { getAllCommunities, updateCommunity, addCommunity } from '../data/communities.js?v=1.4.6';
-import { resolveProfile } from './connections.js?v=1.4.6';
-import { runConsistencyCheck } from './narrativeConsistency.js?v=1.4.6';
-import { runNotebookReconcile } from './notebookReconcile.js?v=1.4.6';
-import { getReconcileCadence } from '../settings.js?v=1.4.6';
-import { runSecretsSidecar } from './secretsSidecar.js?v=1.4.6';
-import { getSidecarCadence, getSecretDecayThreshold, getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
-import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.6';
-import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js?v=1.4.6';
-import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.4.6';
-import { getChatData, setChatData, setAllChatData } from '../data/storage.js?v=1.4.6';
-import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js?v=1.4.6';
-import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
-import { isRedundantPersistentState } from './eventNovelty.js?v=1.4.6';
+import { generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { getChatId, nwstToast, startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getScanFrequency, getScanMinimumMessages, isPaused, isEnabled } from '../settings.js?v=1.4.7';
+import { getWorldState, getSettingContext, updateConditionContent, getCalendarConfig } from '../data/worldState.js?v=1.4.7';
+import { getTrackedEvents, getAllEvents } from '../data/events.js?v=1.4.7';
+import { getNotebook, addCoreBullet, addMysteryBullet, replaceMysteryFieldDiff, getCoreField, getMysteryField, addSecret, getAllSecrets, flagSecretForArchive, getSecretStatus, getInjectableSecrets } from '../data/notebook.js?v=1.4.7';
+import { beginMutationBatch, recordMutation, commitMutationBatch, discardMutationBatch } from '../data/notebookHistory.js?v=1.4.7';
+import { replaceCoreField as replaceCoreFieldQuiet } from '../data/notebook.js?v=1.4.7';
+import { getAllCommunities, updateCommunity, addCommunity } from '../data/communities.js?v=1.4.7';
+import { resolveProfile } from './connections.js?v=1.4.7';
+import { runConsistencyCheck } from './narrativeConsistency.js?v=1.4.7';
+import { runNotebookReconcile } from './notebookReconcile.js?v=1.4.7';
+import { getReconcileCadence } from '../settings.js?v=1.4.7';
+import { runSecretsSidecar } from './secretsSidecar.js?v=1.4.7';
+import { getSidecarCadence, getSecretDecayThreshold, getHiddenIntentionsConfig } from '../settings.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.7';
+import { buildAliasRegistry, toCanonicalId } from '../data/aliasRegistry.js?v=1.4.7';
+import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload, isLikelySceneContaminatedCondition } from './worldConditionEvidence.js?v=1.4.7';
+import { markLatestMessageForHiddenIntentions, queueHiddenIntentionsCadenceCheck, queueHiddenIntentionsPromptFreshnessCheck, maybeRefreshHiddenIntentionsForPrompt, markHiddenIntentionsFromScan } from './hiddenIntentions.js?v=1.4.7';
+import { getChatData, setChatData, setAllChatData } from '../data/storage.js?v=1.4.7';
+import { getHiddenIntentions, getHiddenIntentionsState, saveHiddenIntentionsState } from '../data/hiddenIntentions.js?v=1.4.7';
+import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.7';
+import { isRedundantPersistentState } from './eventNovelty.js?v=1.4.7';
 
 // ── Scanner state ─────────────────────────────────────────────────────────
 //
@@ -1181,7 +1181,7 @@ async function checkAndScan(explicitResume=false) {
                 mode: 'initial',
                 validate: valid,
                 ground: async lease => {
-                    const {prepareInitializationSecrets}=await import('./batchScan.js?v=1.4.6');
+                    const {prepareInitializationSecrets}=await import('./batchScan.js?v=1.4.7');
                     const guard=()=>lease.isCurrent()&&initialBoundaryValid()&&(!journal||journal.matches());
                     journal=makeInitializationJournal({chatId:invocationChatId,mode:'initial',scope,boundary,start:initialStart,read:getChatData,write:setChatData,valid:guard,source:()=>initializationSources(invocationChatId,getChatData)});
                     await journal.begin();
@@ -1201,7 +1201,7 @@ async function checkAndScan(explicitResume=false) {
                 },
                 finalize: async lease => {
                     lease.assertCurrent();
-                    const { initializeHomeFromNarrative, initializeDomainsFromNarrative, initializeCharactersFromNarrative, saveInitializationSnapshot } = await import('./batchScan.js?v=1.4.6');
+                    const { initializeHomeFromNarrative, initializeDomainsFromNarrative, initializeCharactersFromNarrative, saveInitializationSnapshot } = await import('./batchScan.js?v=1.4.7');
                     lease.assertCurrent();
                     try {
                         const messages = boundary.messages.slice(initialStart, boundary.end);
@@ -1474,7 +1474,7 @@ export async function runScan(windowSize = 0, startIndex = null, initializationT
         try{
             if(!initializationToken&&getChatData(chatId,'characterLibraryControls')?.automatic===true){
                 const characterNarrativeBaseline=JSON.stringify(recentMessages);
-                const {captureCharacterCadence}=await import('./characterLibraryCadence.js?v=1.4.6');
+                const {captureCharacterCadence}=await import('./characterLibraryCadence.js?v=1.4.7');
                 characterCadence=await captureCharacterCadence(chatId,{
                     day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
                     rangeEnd:rangeStart+recentMessages.length,currentCount:getCurrentMessageCount(),
@@ -1491,7 +1491,7 @@ export async function runScan(windowSize = 0, startIndex = null, initializationT
         let threatCadence=null;
         try{
             if(!initializationToken&&!historical&&scanPhase!=='warmup'&&getChatData(chatId,'ambientRiskControls')?.enabled===true){
-                const {captureThreatCadence}=await import('./ambientRiskCadence.js?v=1.4.6');
+                const {captureThreatCadence}=await import('./ambientRiskCadence.js?v=1.4.7');
                 threatCadence=await captureThreatCadence(chatId,{day:worldState.currentDay?.elapsedStoryDays,messages:recentMessages,rangeStart,
                     rangeEnd,currentCount:getCurrentMessageCount(),warmupFloor:0,
                     validate:()=>historyValid()&&validateInput()&&rangeEnd===getCurrentMessageCount(),rumorGuard:scanGuard});
@@ -2080,7 +2080,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
     const evUpdates = result.eventUpdates || null;
     if (evUpdates && typeof evUpdates === 'object') {
         try {
-            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js?v=1.4.6'), chatScope);
+            const { updateEvent: updateEvt, setEventStatus: setEvtStatus } = await awaitForChat(import('../data/events.js?v=1.4.7'), chatScope);
             // Identical call to the prompt builder's — same list, same order.
             const activeList = input.activeEvents;
             if(JSON.stringify(getTrackedEvents(chatId))!==JSON.stringify(activeList))throw new Error('Event input changed; retry the window.');
@@ -2191,7 +2191,7 @@ async function applyScanResults(chatId, result, recentMessages = [], chatScope =
         .slice(0, 2);
     if (persistentProposals.length > 0) {
         try {
-            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js?v=1.4.6'), chatScope);
+            const { getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await awaitForChat(import('../data/events.js?v=1.4.7'), chatScope);
             const existing = getChatData(chatId, 'pendingEvents') || [];
             const originalCount=existing.length;
             const activePersistent = getActivePersistentEvents(chatId).length;

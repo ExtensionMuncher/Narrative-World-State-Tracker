@@ -1,8 +1,8 @@
 // Pure timeline/controller contracts. No transcript, storage, provider or UI.
-import {createState,normalizeState,normalizeControls,dayNumber,isActiveIncident,LIMITS,THREAT_LIMITS,capacity} from './ambientRiskSchema.js?v=1.4.6';
-import {evaluateDay} from './ambientRiskEngine.js?v=1.4.6';
-import {advanceThreats,applyThreatDecisions,mergeThreatDecisions,linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.6';
-import {randomUnit,idOrder} from './ambientRiskRandom.js?v=1.4.6';
+import {createState,normalizeState,normalizeControls,dayNumber,isActiveIncident,LIMITS,THREAT_LIMITS,capacity} from './ambientRiskSchema.js?v=1.4.7';
+import {evaluateDay} from './ambientRiskEngine.js?v=1.4.7';
+import {advanceThreats,applyThreatDecisions,mergeThreatDecisions,linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.7';
+import {randomUnit,idOrder} from './ambientRiskRandom.js?v=1.4.7';
 export const ART_KEYS=Object.freeze(['ambientRiskState','ambientRiskControls']);
 const own=(o,k)=>Object.hasOwn(o,k);
 export const elapsed=world=>dayNumber(world?.currentDay?.elapsedStoryDays??0);

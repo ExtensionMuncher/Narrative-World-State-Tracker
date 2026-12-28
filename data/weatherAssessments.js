@@ -1,5 +1,5 @@
 // CP02: independent per-field assessment provenance. No V2 occurrence producer.
-import { NATURAL_HAZARD_DEFS, defaultNaturalHazardConfig, isValidAssessment, ASSESSMENT_LEVELS } from './naturalHazards.js?v=1.4.6';
+import { NATURAL_HAZARD_DEFS, defaultNaturalHazardConfig, isValidAssessment, ASSESSMENT_LEVELS } from './naturalHazards.js?v=1.4.7';
 
 export const LEGACY_HAZARD_IDS = Object.freeze(['severe_thunderstorm','torrential_rain','prolonged_heavy_rain','windstorm','tropical_cyclone','heavy_snow','blizzard','snow_squall','ice_storm','cold_wave','heat_wave','dust_storm','hazardous_fog']);
 export const ASSESSMENT_IDS = Object.freeze([...LEGACY_HAZARD_IDS,...Object.keys(NATURAL_HAZARD_DEFS)]);

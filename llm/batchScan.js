@@ -1,13 +1,13 @@
-import {isNaturalHazardFormationTitle} from '../data/hazardOwnership.js?v=1.4.6';
-import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain, fingerprint} from './initializationRecovery.js?v=1.4.6';
-import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT} from './detectedEventTiming.js?v=1.4.6';
-import { makePublicContinuityAdmission, admitsPublicEvent, filterPublicNotebook } from './publicContinuity.js?v=1.4.6';
-import { runInitialization, captureInitializationBoundary } from './initialization.js?v=1.4.6';
+import {isNaturalHazardFormationTitle} from '../data/hazardOwnership.js?v=1.4.7';
+import {INITIALIZATION_KEY, pendingInitialization, recoverableBoundary, makeInitializationJournal, initializationSources, initializationUncertain, fingerprint} from './initializationRecovery.js?v=1.4.7';
+import {resolveDetectedEventTiming, DETECTED_TIMING_PROMPT} from './detectedEventTiming.js?v=1.4.7';
+import { makePublicContinuityAdmission, admitsPublicEvent, filterPublicNotebook } from './publicContinuity.js?v=1.4.7';
+import { runInitialization, captureInitializationBoundary } from './initialization.js?v=1.4.7';
 /* eslint-disable */
-import { generateWithProfile } from './connections.js?v=1.4.6';
-import { DISCOVERY_PROMPT, discoveryChunks, parseDiscovery, applyDiscovery } from './characterLibraryInitialization.js?v=1.4.6';
-import { IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { generateWithProfile } from './connections.js?v=1.4.7';
+import { DISCOVERY_PROMPT, discoveryChunks, parseDiscovery, applyDiscovery } from './characterLibraryInitialization.js?v=1.4.7';
+import { IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
 // =============================================================================
 // NWST Batch Scan — llm/batchScan.js
 // =============================================================================
@@ -27,21 +27,21 @@ import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
 //   7. Runs once — non-compounding
 // =============================================================================
 
-import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.4.6';
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
-import { chatHasData, getChatData, setChatData, setAllChatData, readStoredCharacterLibrary, mutateStoredCharacterLibrary } from '../data/storage.js?v=1.4.6';
-import { getSettingContext, getCalendarConfig, getSeasonConfig, getStartDate, getEraPin } from '../data/worldState.js?v=1.4.6';
-import { computeDeterministicDate, dayOfYearFor, parseCurrentCalendarDate, daysBetweenCalendarDates, startWeekdayForAnchor, calendarMonthLayoutFor, extractYearFromText, yearLengthFor, configuredDateFormatDMY, isNumericCalendarDisplay } from '../lib/calendarMath.js?v=1.4.6';
-import { resolveProfile } from './connections.js?v=1.4.6';
-import { regenerateForecast, computeSeason } from './dayAdvancement.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js?v=1.4.6';
-import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
-import { captureRumorReader, recordText, protectNotebookSeed, protectReplacement } from './rumorReader.js?v=1.4.6';
-import { isEnabled, isPaused } from '../settings.js?v=1.4.6';
-import { findDuplicateEventCandidate, isLikelyRetrospectiveEvent, isRedundantPersistentState } from './eventNovelty.js?v=1.4.6';
-import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { getChatId, nwstToast, startLongOperationToast } from '../utils.js?v=1.4.7';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.7';
+import { chatHasData, getChatData, setChatData, setAllChatData, readStoredCharacterLibrary, mutateStoredCharacterLibrary } from '../data/storage.js?v=1.4.7';
+import { getSettingContext, getCalendarConfig, getSeasonConfig, getStartDate, getEraPin } from '../data/worldState.js?v=1.4.7';
+import { computeDeterministicDate, dayOfYearFor, parseCurrentCalendarDate, daysBetweenCalendarDates, startWeekdayForAnchor, calendarMonthLayoutFor, extractYearFromText, yearLengthFor, configuredDateFormatDMY, isNumericCalendarDisplay } from '../lib/calendarMath.js?v=1.4.7';
+import { resolveProfile } from './connections.js?v=1.4.7';
+import { regenerateForecast, computeSeason } from './dayAdvancement.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { ensureNagerHolidayCacheForCurrentWindow } from '../data/nagerDate.js?v=1.4.7';
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.7';
+import { captureRumorReader, recordText, protectNotebookSeed, protectReplacement } from './rumorReader.js?v=1.4.7';
+import { isEnabled, isPaused } from '../settings.js?v=1.4.7';
+import { findDuplicateEventCandidate, isLikelyRetrospectiveEvent, isRedundantPersistentState } from './eventNovelty.js?v=1.4.7';
+import { isForwardDetectedEvent, isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.7';
 
 let batchLoadingOwner = null;
 
@@ -590,7 +590,7 @@ export async function runBatchScan() {
                 const alreadyGrounded = scannerState?.groundingComplete === true ||
                     (scannerState?.groundingComplete === undefined && scannerState?.scanPhase === 'cadence');
                 try {
-                    const { listCurrentChatKeys } = await import('../data/storage.js?v=1.4.6');
+                    const { listCurrentChatKeys } = await import('../data/storage.js?v=1.4.7');
                     dlog(`[NWST BatchScan] DIAG: chatHasData=${hasData}, current chat NWST keys: [${listCurrentChatKeys().join(', ') || '(none)'}]`);
                 } catch (e) { console.warn('[NWST BatchScan] DIAG logging failed:', e); }
                 lease.assertCurrent();
@@ -802,11 +802,11 @@ export async function runBatchScan() {
                 await journal.step('hiddenIntentions',async ({interrupted})=>{
                 if(interrupted)return false; // uncertain partial generation: user may review and retry Generate directly
                 try {
-                    const { getHiddenIntentionsConfig } = await import('../settings.js?v=1.4.6');
+                    const { getHiddenIntentionsConfig } = await import('../settings.js?v=1.4.7');
                     lease.assertCurrent();
                     if (getHiddenIntentionsConfig().enabled !== false) {
-                        const { buildAliasRegistry } = await import('../data/aliasRegistry.js?v=1.4.6');
-                        const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js?v=1.4.6');
+                        const { buildAliasRegistry } = await import('../data/aliasRegistry.js?v=1.4.7');
+                        const { markHiddenIntentionsDirty, runHiddenIntentionsGenerate } = await import('./hiddenIntentions.js?v=1.4.7');
                         lease.assertCurrent();
                         reader.assert();
                         const registry = buildAliasRegistry(chatId);
@@ -845,7 +845,7 @@ export async function runBatchScan() {
                 // Notify the scanner that batch scan is done.
                 // If the scanner is in warmup phase, this transitions it to cadence
                 // immediately without requiring the warmup floor to be reached first.
-                const { notifyBatchScanComplete } = await import('./scanner.js?v=1.4.6');
+                const { notifyBatchScanComplete } = await import('./scanner.js?v=1.4.7');
                 lease.assertCurrent();
                 reader.assert();
                 committing=true;
@@ -916,10 +916,10 @@ export async function retryDeferredInitialization(){
             }
             reader.assert();
             if(hi){
-                const {getHiddenIntentionsConfig}=await import('../settings.js?v=1.4.6');
+                const {getHiddenIntentionsConfig}=await import('../settings.js?v=1.4.7');
                 if(getHiddenIntentionsConfig().enabled!==false){
                     try{
-                        const {runHiddenIntentionsGenerate}=await import('./hiddenIntentions.js?v=1.4.6');
+                        const {runHiddenIntentionsGenerate}=await import('./hiddenIntentions.js?v=1.4.7');
                         reader.assert();
                         const out=await runHiddenIntentionsGenerate({trigger:'manual_generate',expectedChatId:chatId,throwOnFailure:true});
                         report.hiddenIntentions=out?.ran?'generation ran':'skipped: no eligible generation';steps.hiddenIntentions={status:'done'};
@@ -1487,7 +1487,7 @@ export async function applyInitializationCurrentDay(chatId, currentDay, reader, 
     if (!currentDay || typeof currentDay !== 'object' || Array.isArray(currentDay)) return false;
     const rawDayCount=currentDay.dayCount;
     const result={currentDay:{...currentDay}};
-    const { replaceCurrentDay, getCurrentDay } = await import('../data/worldState.js?v=1.4.6');
+    const { replaceCurrentDay, getCurrentDay } = await import('../data/worldState.js?v=1.4.7');
     const oldDay=getCurrentDay(chatId)||{};
     const dmy=configuredDateFormatDMY();
     const sourceSignature=()=>JSON.stringify([configuredDateFormatDMY(),getCurrentDay(chatId)||{},getCalendarConfig(chatId),getSeasonConfig(chatId),getStartDate(chatId),getEraPin(chatId),getChatData(chatId,'ambientRiskState'),getChatData(chatId,'ambientRiskControls'),getChatData(chatId,'weatherProfiles')]);
@@ -1571,7 +1571,7 @@ export async function applyInitializationCurrentDay(chatId, currentDay, reader, 
             : (typeof rawDayCount === 'string' ? parseInt(rawDayCount, 10) : NaN);
         if (!Number.isSafeInteger(parsedDayCount) || parsedDayCount <= 0 || parsedDayCount > yearLengthFor(calCfgForCurrentDate, extractYearFromText(result.currentDay.dateDisplay||'') || extractYearFromText(result.currentDay.dateSub||'') || 1)) {
             // No parseable date and no valid dayCount from LLM — fallback to existing storage or default
-            const { getCurrentDay } = await import('../data/worldState.js?v=1.4.6');
+            const { getCurrentDay } = await import('../data/worldState.js?v=1.4.7');
             const existingDay = getCurrentDay(chatId);
             if (existingDay?.dayCount && existingDay.dayCount > 0) {
                 result.currentDay.dayCount = existingDay.dayCount;
@@ -1732,7 +1732,7 @@ export async function applyInitializationCurrentDay(chatId, currentDay, reader, 
     // observations; the captured weather state is also part of sourceValid.
     const weatherProfiles=getChatData(chatId,'weatherProfiles')?.profiles;
     if(Array.isArray(weatherProfiles)&&weatherProfiles.some(p=>p?.naturalHazardRuntime!==undefined)){
-        const {validateObservationRuntime}=await import('../data/hazardObservations.js?v=1.4.6');
+        const {validateObservationRuntime}=await import('../data/hazardObservations.js?v=1.4.7');
         if(weatherProfiles.some(p=>p&&validateObservationRuntime(p.naturalHazardRuntime,p.id))&&result.currentDay.elapsedStoryDays!==oldDay.elapsedStoryDays){
             result.currentDay.elapsedStoryDays=oldDay.elapsedStoryDays??0;
             nwstToast('Existing hazard observation elapsed-day baseline preserved; initialization did not rebase story time.','info');
@@ -1760,7 +1760,7 @@ export async function applyInitializationCurrentDay(chatId, currentDay, reader, 
 }
 
 export async function prepareInitializationSecrets(chatId,messages,validateContext) {
-    const {scanForSecrets}=await import('./secretScan.js?v=1.4.6');
+    const {scanForSecrets}=await import('./secretScan.js?v=1.4.7');
     try {
         await scanForSecrets(chatId,{messages,validateContext,classificationRequired:true});
     } catch(error) {
@@ -1790,7 +1790,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     }
     // ── Process secrets first (before notebook saves, since secrets live in notebook) ──
     if (result.secrets && Array.isArray(result.secrets) && result.secrets.length > 0) {
-        const { addSecret, getNotebook } = await import('../data/notebook.js?v=1.4.6');
+        const { addSecret, getNotebook } = await import('../data/notebook.js?v=1.4.7');
         let addedCount = 0;
         for (const secret of result.secrets) {
             reader.assert();
@@ -1823,7 +1823,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     }
 
     reader.assert();
-    const {getNotebook:readPrivateNotebook}=await import('../data/notebook.js?v=1.4.6');
+    const {getNotebook:readPrivateNotebook}=await import('../data/notebook.js?v=1.4.7');
     const privateCandidates=Array.isArray(result.secrets)?result.secrets:[];
     const publicAllow=()=>makePublicContinuityAdmission(readPrivateNotebook(chatId),messages||[],privateCandidates);
     const admissibleEvent=event=>((event?.npcOrigin==='detected'||event?.origin==='detected')||!isNaturalHazardFormationTitle(event?.title))&&admitsPublicEvent(event,publicAllow()) &&
@@ -1835,11 +1835,11 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     if (result.currentDay && !await applyInitializationCurrentDay(chatId, result.currentDay, reader,{fillOnly:recovering})) return false;
 
     if (result.events && Array.isArray(result.events)) {
-        const {getCurrentDay}=await import("../data/worldState.js?v=1.4.6");
+        const {getCurrentDay}=await import("../data/worldState.js?v=1.4.7");
         const timingSignature=()=>JSON.stringify([getCurrentDay(chatId),getCalendarConfig(chatId),configuredDateFormatDMY()]);
         const timingBaseline=timingSignature();
         const timingValid=()=>reader.validate()&&timingSignature()===timingBaseline;
-        const { addEvent, getAllEvents, getActivePersistentEvents, getTrackedEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.6');
+        const { addEvent, getAllEvents, getActivePersistentEvents, getTrackedEvents, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.7');
         result.events=result.events.filter(event=>reader.allow(recordText(event),'status'));
         if (additive) {
             const references = [...getAllEvents(chatId), ...(getChatData(chatId,'pendingEvents') || [])];
@@ -1853,7 +1853,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
         }
         let participantNotebook=result.notebook||null;
         if(reader.active&&participantNotebook){
-            const {getNotebook}=await import('../data/notebook.js?v=1.4.6');
+            const {getNotebook}=await import('../data/notebook.js?v=1.4.7');
             const blank=getNotebook(chatId);
             for(const section of ['core','mystery'])for(const key of Object.keys(blank[section]))blank[section][key]=[];
             participantNotebook=protectNotebookSeed(reader,JSON.parse(JSON.stringify(participantNotebook)),blank);
@@ -1960,7 +1960,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
 
         // Respect active pool cap for generated ordinary events.
         // EXCEPTION: detected NPC events (explicit plans from chat) bypass it.
-        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.6');
+        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.7');
         const poolCap = getMaxActiveEvents();
         let poolUsed = additive ? getTrackedEvents(chatId).filter(e=>e.tier!=='persistent' && e.tier!=='future' && !(e.isNPC && e.npcOrigin==='detected')).length : 0;
         let unresolvedParticipantCount = 0;
@@ -1995,7 +1995,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     }
 
     if (result.conditions) {
-        const { updateConditionContent, getCondition } = await import('../data/worldState.js?v=1.4.6');
+        const { updateConditionContent, getCondition } = await import('../data/worldState.js?v=1.4.7');
         for (const [key, content] of Object.entries(result.conditions)) {
             if (content && typeof content === 'string' && content.trim()) {
                 reader.assert();
@@ -2015,7 +2015,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
         dlog(`[NWST BatchScan] DIAG: result.notebook has keys: [${Object.keys(result.notebook).join(', ')}], has secrets: ${'secrets' in result.notebook}`);
         // Check whether secrets from result.secrets were already added to metadata
         try {
-            const { getNotebook } = await import('../data/notebook.js?v=1.4.6');
+            const { getNotebook } = await import('../data/notebook.js?v=1.4.7');
             const existingBeforeOverwrite = getNotebook(chatId);
             dlog(`[NWST BatchScan] DIAG: existing notebook before saveNotebook — secrets count: ${existingBeforeOverwrite.secrets?.length ?? 'N/A'}`);
             dlog(`[NWST BatchScan] DIAG: existing core.unresolvedDetail count: ${existingBeforeOverwrite.core?.unresolvedDetail?.length ?? 'N/A'}`);
@@ -2042,7 +2042,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
             dlog(`[NWST BatchScan] Normalized ${normalized} string fields to arrays in notebook`);
         }
 
-        const { getNotebook, saveNotebook } = await import('../data/notebook.js?v=1.4.6');
+        const { getNotebook, saveNotebook } = await import('../data/notebook.js?v=1.4.7');
         const existingNotebook = getNotebook(chatId);
         result.notebook=filterPublicNotebook(result.notebook,publicAllow());
         const notebookToSave = {
@@ -2070,7 +2070,7 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     if (initial) { reader.report(); reader.assert(); return true; }
 
     if (result.communities && Array.isArray(result.communities)&&getChatData(chatId,'characterLibraryControls')?.communityAutomatic!==false) {
-        const { addCommunity } = await import('../data/communities.js?v=1.4.6');
+        const { addCommunity } = await import('../data/communities.js?v=1.4.7');
         for (const com of result.communities) {
             reader.assert();
             if (com.name && reader.allow(recordText(com),'fact')) await addCommunity(chatId, com,reader.validate,old=>!recovering&&old.locked!==true&&reader.allow(recordText(old),'destructive'),{automatic:true,historical:true});
@@ -2087,9 +2087,9 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
     reader.assert();
     // Save a post-batch-scan snapshot
     try {
-        const { getWorldState: getWS, saveSnapshot: saveSnap } = await import('../data/worldState.js?v=1.4.6');
-        const { getAllEvents: getEvts } = await import('../data/events.js?v=1.4.6');
-        const { getNotebook: getNb } = await import('../data/notebook.js?v=1.4.6');
+        const { getWorldState: getWS, saveSnapshot: saveSnap } = await import('../data/worldState.js?v=1.4.7');
+        const { getAllEvents: getEvts } = await import('../data/events.js?v=1.4.7');
+        const { getNotebook: getNb } = await import('../data/notebook.js?v=1.4.7');
         reader.assert();
         await saveSnap(chatId, 'batch_scan', getWS(chatId), getEvts(chatId), getNb(chatId));
     } catch (e) {
@@ -2114,9 +2114,9 @@ async function applyBatchResults(chatId, result, reader = captureRumorReader(cha
 // Initialization landmarks are saved only after finalizers, never as a
 // pending day boundary or an implicit Previous Day target.
 export async function saveInitializationSnapshot(chatId,key,end,validate){
-    const {getWorldState,saveSnapshot}=await import('../data/worldState.js?v=1.4.6');
-    const {getAllEvents}=await import('../data/events.js?v=1.4.6');
-    const {getNotebook}=await import('../data/notebook.js?v=1.4.6');
+    const {getWorldState,saveSnapshot}=await import('../data/worldState.js?v=1.4.7');
+    const {getAllEvents}=await import('../data/events.js?v=1.4.7');
+    const {getNotebook}=await import('../data/notebook.js?v=1.4.7');
     if(!validate())return false;
     await saveSnapshot(chatId,key,getWorldState(chatId),getAllEvents(chatId),getNotebook(chatId),
         {characterNarrativeCount:end,initializationLandmark:true,validateContext:validate});
@@ -2179,7 +2179,7 @@ export async function initializeHomeWeather(chatId, reader, { fillOnly = false, 
 export async function initializeHomeFromNarrative(chatId, messages, validateContext, initializationReport = null) {
     const reader = captureRumorReader(chatId, { historical: true, validateContext });
     reader.assert();
-    const { getCurrentDay, getWorldState } = await import('../data/worldState.js?v=1.4.6');
+    const { getCurrentDay, getWorldState } = await import('../data/worldState.js?v=1.4.7');
     const day=getCurrentDay(chatId)||{};
     const spiritual=getWorldState(chatId)?.conditions?.spiritual?.enabled===true;
     const required=['dateDisplay','season','weatherToday','flora','fauna',...(spiritual?['spiritualClimate']:[])];
@@ -2251,7 +2251,7 @@ export async function initializeDomainsFromNarrative(chatId, messages, validateC
     const reader = captureRumorReader(chatId,{historical:true,validateContext});
     reader.assert();
     const [{getWorldState,getCurrentDay},{getAllEvents},{getNotebook}] = await Promise.all([
-        import('../data/worldState.js?v=1.4.6'),import('../data/events.js?v=1.4.6'),import('../data/notebook.js?v=1.4.6')
+        import('../data/worldState.js?v=1.4.7'),import('../data/events.js?v=1.4.7'),import('../data/notebook.js?v=1.4.7')
     ]);
     const profile = resolveProfile('planningLLM');
     if (!profile) throw new Error('No Planning LLM connection profile configured.');
@@ -2321,7 +2321,7 @@ function showBatchScanLoading(show) {
  */
 export async function reviewEventParticipants(chatId) {
     if (!chatId || !isActiveBatchChat(chatId)) return { reviewed: 0, updated: 0, invalidNPC: 0 };
-    const { getAllEvents } = await import('../data/events.js?v=1.4.6');
+    const { getAllEvents } = await import('../data/events.js?v=1.4.7');
     const events = getAllEvents(chatId);
     if (!events?.length) return { reviewed: 0, updated: 0, invalidNPC: 0 };
 

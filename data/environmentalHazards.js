@@ -1,7 +1,7 @@
 // CP06: categorical fictional environmental simulation. No clock, model,
 // forecast, chat, ART, or V1 RNG access. CP08 owns cross-domain cascades.
-import {cascadeBlocks} from './hazardCascades.js?v=1.4.6';
-import { NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom } from './naturalHazards.js?v=1.4.6';
+import {cascadeBlocks} from './hazardCascades.js?v=1.4.7';
+import { NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom } from './naturalHazards.js?v=1.4.7';
 export const ENVIRONMENTAL_REVISION=1;
 export const ENVIRONMENTAL_OPPORTUNITY_LIMIT=512;
 export const ENVIRONMENTAL_HISTORY_LIMIT=90;

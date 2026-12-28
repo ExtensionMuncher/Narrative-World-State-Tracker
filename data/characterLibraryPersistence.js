@@ -1,9 +1,9 @@
 // Pure native-carrier contracts. Storage owns all reads/writes.
-import { normalizeCharacterLibrary, emptyCharacterLibrary, seedCharacterIdentities, listCharacterProfiles } from './characterLibrary.js?v=1.4.6';
-import { upgradeCommunityMembership, maintainCommunityIdentities } from './communityMembership.js?v=1.4.6';
-import { toCanonicalId, normalizeBlacklistAliases } from './aliasRegistryCore.js?v=1.4.6';
-import { buildPublicAliasProjection } from './characterLibraryAliases.js?v=1.4.6';
-import { defaultProfileControl, normalizeCharacterLibraryState, invalid, own, nameKey, opaqueId } from './characterLibrarySchema.js?v=1.4.6';
+import { normalizeCharacterLibrary, emptyCharacterLibrary, seedCharacterIdentities, listCharacterProfiles } from './characterLibrary.js?v=1.4.7';
+import { upgradeCommunityMembership, maintainCommunityIdentities } from './communityMembership.js?v=1.4.7';
+import { toCanonicalId, normalizeBlacklistAliases } from './aliasRegistryCore.js?v=1.4.7';
+import { buildPublicAliasProjection } from './characterLibraryAliases.js?v=1.4.7';
+import { defaultProfileControl, normalizeCharacterLibraryState, invalid, own, nameKey, opaqueId } from './characterLibrarySchema.js?v=1.4.7';
 
 export const CHARACTER_STATE = 'characterLibraryState';
 export const CHARACTER_CONTROLS = 'characterLibraryControls';

@@ -1,7 +1,7 @@
 // Allowlisted processed-record projection. This is a data-side boundary, not
 // a chat extractor. It returns primitive copies, never the original records.
-import { normalizeClaim, dependencyKey, normalizeRumorControls } from './rumorSchema.js?v=1.4.6';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
+import { normalizeClaim, dependencyKey, normalizeRumorControls } from './rumorSchema.js?v=1.4.7';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.7';
 
 export async function rumorFingerprint(value) {
     if (!globalThis.crypto?.subtle) throw new Error('Secure rumor fingerprinting is unavailable in this browser context.');

@@ -1,4 +1,4 @@
-import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Day-Advance Event Review — llm/eventValidity.js
@@ -37,14 +37,14 @@ import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
 //     no API call happens.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
-import { getAllEvents, getActiveEvents, updateEvent, getStructuralTierForScheduledDate } from '../data/events.js?v=1.4.6';
-import { getNotebook } from '../data/notebook.js?v=1.4.6';
-import { getCurrentDay } from '../data/worldState.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { getSetting } from '../index.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
+import { getAllEvents, getActiveEvents, updateEvent, getStructuralTierForScheduledDate } from '../data/events.js?v=1.4.7';
+import { getNotebook } from '../data/notebook.js?v=1.4.7';
+import { getCurrentDay } from '../data/worldState.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { getSetting } from '../index.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
 
 const REVIEW_SYSTEM_PROMPT = `You review a roleplay's tracked events after the story advanced to a new day. You have exactly four jobs. Return JSON only.
 

@@ -9,13 +9,13 @@
 // and the individual tab modules (home.js, events.js, worldState.js, etc.).
 // =============================================================================
 
-import { buildHomeTab, refreshHomeUI } from './home.js?v=1.4.6';
-import { buildSettingsTab, refreshSettingsUI } from './settings.js?v=1.4.6';
-import { buildEventsTab, refreshEventsUI } from './events.js?v=1.4.6';
-import { buildWorldStateTab, refreshWorldStateUI } from './worldState.js?v=1.4.6';
-import { buildNotebookTab, refreshNotebookUI, collapseHiddenIntentionsForNotebookExit } from './notebook.js?v=1.4.6';
-import { buildCharacterLibraryTab, refreshCharacterLibraryUI } from './characterLibrary.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
+import { buildHomeTab, refreshHomeUI } from './home.js?v=1.4.7';
+import { buildSettingsTab, refreshSettingsUI } from './settings.js?v=1.4.7';
+import { buildEventsTab, refreshEventsUI } from './events.js?v=1.4.7';
+import { buildWorldStateTab, refreshWorldStateUI } from './worldState.js?v=1.4.7';
+import { buildNotebookTab, refreshNotebookUI, collapseHiddenIntentionsForNotebookExit } from './notebook.js?v=1.4.7';
+import { buildCharacterLibraryTab, refreshCharacterLibraryUI } from './characterLibrary.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
 
 // ── Module state ──────────────────────────────────────────────────────────
 

@@ -1,4 +1,4 @@
-import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Secrets Sidecar — llm/secretsSidecar.js
@@ -32,16 +32,16 @@ import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
 // IT DOES NOT decide injection. It only produces scene comprehension.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { isEnabled, isPaused, getSidecarScanRange } from '../settings.js?v=1.4.6';
-import { getAllSecrets } from '../data/notebook.js?v=1.4.6';
-import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
-import { getUserCharacterIdentity } from '../data/secretsMeta.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
-import { getChatData, setChatData } from '../data/storage.js?v=1.4.6';
-import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { getChatId } from '../utils.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { isEnabled, isPaused, getSidecarScanRange } from '../settings.js?v=1.4.7';
+import { getAllSecrets } from '../data/notebook.js?v=1.4.7';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.7';
+import { getUserCharacterIdentity } from '../data/secretsMeta.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
+import { getChatData, setChatData } from '../data/storage.js?v=1.4.7';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.7';
 
 let sidecarInFlight = false;
 

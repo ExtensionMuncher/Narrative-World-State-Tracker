@@ -1,4 +1,4 @@
-import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Secret Scanner — llm/secretScan.js
@@ -18,11 +18,11 @@ import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
 // does NOT require chatHasData() to be false — it can be run multiple times.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { getNotebook, addSecret } from '../data/notebook.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { getNotebook, addSecret } from '../data/notebook.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
 
 // ── Configuration ──────────────────────────────────────────────────────────
 

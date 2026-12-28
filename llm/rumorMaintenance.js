@@ -1,11 +1,11 @@
 // Isolated planning request. No chat extraction or downstream consumers.
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { isEnabled, isPaused, getConnectionProfile } from '../settings.js?v=1.4.6';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
-import { getRumorControls, getRumorState, getRumorDay, getRumorProfile, maintainRumorDecay, mutateRumors, getRumorJobEpoch, invalidateRumorJobs } from '../data/rumorMill.js?v=1.4.6';
-import { captureRumorSources } from '../data/rumorSources.js?v=1.4.6';
-import { resolveProfile, generateWithProfileDetailed } from './connections.js?v=1.4.6';
-import { buildRumorRequest, applyRumorResponse } from './rumorEngine.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { isEnabled, isPaused, getConnectionProfile } from '../settings.js?v=1.4.7';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.7';
+import { getRumorControls, getRumorState, getRumorDay, getRumorProfile, maintainRumorDecay, mutateRumors, getRumorJobEpoch, invalidateRumorJobs } from '../data/rumorMill.js?v=1.4.7';
+import { captureRumorSources } from '../data/rumorSources.js?v=1.4.7';
+import { resolveProfile, generateWithProfileDetailed } from './connections.js?v=1.4.7';
+import { buildRumorRequest, applyRumorResponse } from './rumorEngine.js?v=1.4.7';
 
 const inFlight=new Set();
 const progress=new WeakMap();

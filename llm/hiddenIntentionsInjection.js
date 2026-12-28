@@ -15,12 +15,12 @@
 //     there is no LLM call on the prompt path.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.4.6';
-import { isEnabled, isPaused, getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
-import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.4.6';
-import { getTrackedEvents } from '../data/events.js?v=1.4.6';
-import { getSceneContext } from './secretsSidecar.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
+import { getChatId } from '../utils.js?v=1.4.7';
+import { isEnabled, isPaused, getHiddenIntentionsConfig } from '../settings.js?v=1.4.7';
+import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.4.7';
+import { getTrackedEvents } from '../data/events.js?v=1.4.7';
+import { getSceneContext } from './secretsSidecar.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
 
 const CLOSED_OR_SILENT = new Set(['parked', 'resolved', 'abandoned', 'stale', 'pending_review', 'blocked']);
 const GENERIC = new Set([

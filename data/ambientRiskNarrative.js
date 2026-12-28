@@ -1,6 +1,6 @@
-import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.6';
-import {CATEGORY_TYPES,narrativeText} from './ambientRiskSchema.js?v=1.4.6';
-import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
+import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.7';
+import {CATEGORY_TYPES,narrativeText} from './ambientRiskSchema.js?v=1.4.7';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.7';
 
 // The provider supplies framing, not a second event/outcome authority. Enforce
 // a small *format* contract for the English cue requested by our prompts. No

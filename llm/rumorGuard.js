@@ -1,7 +1,7 @@
 // Existing readers only. No chat API, provider, or rumor-generator dependency.
 // Conservative lexical matching is a hold signal, NOT a proof of equivalence.
-import { normalizeClaim } from '../data/rumorSchema.js?v=1.4.6';
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
+import { normalizeClaim } from '../data/rumorSchema.js?v=1.4.7';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.7';
 const stop=new Set('a an the of in on to and or is are was were be been being has have had it its at by for from that this with as'.split(' '));
 const tokens=s=>normalizeClaim(s).match(/[\p{L}\p{N}]+/gu)||[];
 const terms=s=>new Set(tokens(s).filter(t=>!stop.has(t)));

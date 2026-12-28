@@ -25,15 +25,15 @@
 import {
     getSetting,
     setSetting
-} from './index.js?v=1.4.6';
+} from './index.js?v=1.4.7';
 
 import {
     getAllChatData,
     setAllChatData,
     getChatData,
     DEFAULTS
-} from './data/storage.js?v=1.4.6';
-import { reconcileImportedObservationRuntime } from './data/hazardObservations.js?v=1.4.6';
+} from './data/storage.js?v=1.4.7';
+import { reconcileImportedObservationRuntime } from './data/hazardObservations.js?v=1.4.7';
 
 // A handful of NWST runtime records intentionally live as standalone metadata
 // rather than in storage.js's typed narrative bundle. Full Export All / Import
@@ -68,7 +68,7 @@ async function persistNormalizedImportedWeatherProfiles(chatId, importedWorld) {
     try {
         // Dynamic import avoids the settings -> severeWeather -> worldState -> settings
         // static cycle while still making legacy Weather Profile migration durable.
-        const { getWeatherProfilesState, saveWeatherProfilesState } = await import('./data/severeWeather.js?v=1.4.6');
+        const { getWeatherProfilesState, saveWeatherProfilesState } = await import('./data/severeWeather.js?v=1.4.7');
         const weather=getWeatherProfilesState(chatId);
         reconcileImportedObservationRuntime(weather,importedWorld,getChatData(chatId,'worldState')?.currentDay?.elapsedStoryDays);
         await saveWeatherProfilesState(chatId, weather);

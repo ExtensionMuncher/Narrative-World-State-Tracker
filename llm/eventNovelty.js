@@ -1,4 +1,4 @@
-import {isNaturalHazardFormationTitle} from '../data/hazardOwnership.js?v=1.4.6';
+import {isNaturalHazardFormationTitle} from '../data/hazardOwnership.js?v=1.4.7';
 // Pure forward-event validation shared by ordinary Event Generation and Time Skip.
 // The model is still responsible for creative planning; this module is a hard
 // boundary against the two corruption modes that have repeatedly escaped:

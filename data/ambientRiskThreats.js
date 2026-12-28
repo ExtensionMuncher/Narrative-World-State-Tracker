@@ -1,8 +1,8 @@
-import {hazardOwnedRiskCategory,hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
-import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
+import {hazardOwnedRiskCategory,hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.7';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.7';
 // Deterministic fictional ambient conditions; no narrative or provider access.
-import {CATEGORY_TYPES,THREAT_LIMITS,normalizeState,normalizeControls} from './ambientRiskSchema.js?v=1.4.6';
-import {randomUnit,weightedChoice,idOrder} from './ambientRiskRandom.js?v=1.4.6';
+import {CATEGORY_TYPES,THREAT_LIMITS,normalizeState,normalizeControls} from './ambientRiskSchema.js?v=1.4.7';
+import {randomUnit,weightedChoice,idOrder} from './ambientRiskRandom.js?v=1.4.7';
 const orgTypes=new Set(['organization','school','business','faction']);
 const live=t=>t.status==='active'||t.status==='dormant';
 const rank={end:1,close:2,remove:3};

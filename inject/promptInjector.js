@@ -46,25 +46,25 @@
 // their authoritative source so a refresh cannot fail before registration.
 import { extension_prompt_roles, setExtensionPrompt } from '../../../../../script.js';
 import { getCurrentDay, getForecast, getMoonPhases, getExtraMoons,
-         getEnabledConditions, getSeasonConfig, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
-import { getWeatherNarrativeContext } from '../data/severeWeather.js?v=1.4.6';
-import { getActiveEvents } from '../data/events.js?v=1.4.6';
+         getEnabledConditions, getSeasonConfig, getCalendarConfig } from '../data/worldState.js?v=1.4.7';
+import { getWeatherNarrativeContext } from '../data/severeWeather.js?v=1.4.7';
+import { getActiveEvents } from '../data/events.js?v=1.4.7';
 import {
     isInjectCurrentDay, isInjectEvents, isInjectWorldConditions,
     getInjectionPlacement, getInjectionDepth, getInjectionDepthRole,
     isEnabled, isPaused, getDensityMode
-} from '../settings.js?v=1.4.6';
-import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { captureAmbientRiskDelivery } from './ambientRiskInjection.js?v=1.4.6';
-import { buildRumorInjection, warmRumorInjection, rumorInjectionRequested } from './rumorInjection.js?v=1.4.6';
-import { buildSecretsInjection } from '../llm/secretsInjection.js?v=1.4.6';
-import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js?v=1.4.6';
-import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js?v=1.4.6';
-import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
-import { getMoonConfig } from '../data/moons.js?v=1.4.6';
-import { buildNagerHolidayPromptBlock } from '../data/nagerDate.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { parseCurrentCalendarDate } from '../lib/calendarMath.js?v=1.4.6';
+} from '../settings.js?v=1.4.7';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { captureAmbientRiskDelivery } from './ambientRiskInjection.js?v=1.4.7';
+import { buildRumorInjection, warmRumorInjection, rumorInjectionRequested } from './rumorInjection.js?v=1.4.7';
+import { buildSecretsInjection } from '../llm/secretsInjection.js?v=1.4.7';
+import { buildHiddenIntentionsInjection } from '../llm/hiddenIntentionsInjection.js?v=1.4.7';
+import { computeSeason, normalizeMoonPhenomena } from '../llm/dayAdvancement.js?v=1.4.7';
+import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.7';
+import { getMoonConfig } from '../data/moons.js?v=1.4.7';
+import { buildNagerHolidayPromptBlock } from '../data/nagerDate.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { parseCurrentCalendarDate } from '../lib/calendarMath.js?v=1.4.7';
 
 // ── Role string → numeric mapper ──────────────────────────────────────────
 
@@ -136,8 +136,8 @@ export function buildInjectionBlock(chatId, includeRumor = true) {
     if (holidayBlock) parts.push(holidayBlock);
 
     // ── Forecast + Moon Phases ───────────────────────────────────
-    // Token-Budget: stripped to today only + phase name
-    // Combined: today + 3-day outlook, moon phases as strip
+    // Token-Budget: today only, including active phenomena
+    // Combined: 3-day weather outlook, moon strip with today’s phenomena
     // Atmospheric: full 7-day with phenomena (current behavior)
     if (day) {
         const forecast  = getForecast(chatId);
@@ -264,9 +264,9 @@ function buildWeatherBlock(forecast, moonPhases, chatId, mode) {
     const labeled=strips.length>1 || strips[0].id!=='primary';
     for (const strip of strips) {
         if(labeled)block+=`  ${strip.name}:\n`;
-        for (const moon of strip.phases.slice(0,limit)) {
+        for (const [dayIndex, moon] of strip.phases.slice(0,limit).entries()) {
             block+=`  ${mode==='token-budget'?'Today':moon.label}: ${moon.phaseName} ${moon.icon}\n`;
-            if(mode!=='combined' && mode!=='token-budget' && config.enableMoonPhenomena!==false) {
+            if(config.enableMoonPhenomena!==false && (mode==='atmospheric' || dayIndex===0)) {
                 const phenomena=normalizeMoonPhenomena(moon.phenomena||[],{allowStandaloneBloodMoon:Array.isArray(moon.manualPhenomena)&&moon.manualPhenomena.includes('🌕 Blood Moon')});
                 if(phenomena.length)block+=`         ⚡ ${phenomena.join(' | ')}\n`;
             }

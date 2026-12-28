@@ -1,7 +1,7 @@
 // Positive, source-bound authority for newly detected plans. Model labels are
 // necessary, never sufficient: exact governing span and a supported assertion
 // shape must corroborate them. Unsupported grammar abstains, not defaults.
-import {normalizeEvidence as norm,findDetectedEvidenceContexts} from './detectedEvidenceContext.js?v=1.4.6';
+import {normalizeEvidence as norm,findDetectedEvidenceContexts} from './detectedEvidenceContext.js?v=1.4.7';
 const esc=s=>s.replace(/[.*+?^${\}()|[\]\\]/g,'\\$&');
 const comparable=s=>norm(s).replace(/[.!?;。！？；]+$/,'').trim();
 const modal="(?:will|shall|(?:is|are) going to|plans? to|intends? to|(?:has |had )?decided to|(?:has |had )?agreed to|(?:has |had )?arranged to|(?:has |had )?promised to|(?:is|are) scheduled to|(?:is|are) due to)";

@@ -1,12 +1,12 @@
-import * as snapshotStorage from './storage.js?v=1.4.6';
+import * as snapshotStorage from './storage.js?v=1.4.7';
 // Narrow read-only interface for the dedicated rumor request. Only
 // the data-side projector sees notebook objects; no raw chat/HI is returned.
-import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity, readStoredAmbientRisk, isAmbientRiskPromptCurrent } from './storage.js?v=1.4.6';
-import { getSettingContext, getSettingContextProfiles } from './worldState.js?v=1.4.6';
-import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getRumorControls } from './rumorMill.js?v=1.4.6';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
-import { projectRumorRecords } from './rumorProjection.js?v=1.4.6';
+import { getChatData, isRumorExposureDurable, captureRumorPermissionValidity, readStoredAmbientRisk, isAmbientRiskPromptCurrent } from './storage.js?v=1.4.7';
+import { getSettingContext, getSettingContextProfiles } from './worldState.js?v=1.4.7';
+import { captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getRumorControls } from './rumorMill.js?v=1.4.7';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.7';
+import { projectRumorRecords } from './rumorProjection.js?v=1.4.7';
 export async function captureRumorSources(chatId) {
     const scope=captureChatScope();
     if (!scope || scope.chatId!==String(chatId)) throw new Error('Active chat changed.');

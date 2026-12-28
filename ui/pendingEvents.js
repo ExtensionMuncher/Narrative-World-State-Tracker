@@ -6,8 +6,8 @@
 // and approval/dismissal actions so generated proposals cannot be stranded in
 // a different tab from the controls that created them.
 
-import { getChatId, nwstToast } from '../index.js?v=1.4.6';
-import { getChatData, setAllChatData } from '../data/storage.js?v=1.4.6';
+import { getChatId, nwstToast } from '../index.js?v=1.4.7';
+import { getChatData, setAllChatData } from '../data/storage.js?v=1.4.7';
 
 function escapeHTML(value) {
     const div = document.createElement('div');
@@ -121,8 +121,8 @@ async function approvePendingEvent(pendingId) {
         if (!ev) return;
 
         const chatId = getChatId();
-        const { buildEventRecord, getAllEvents, getActivePoolEvents, getActivePersistentEvents, getStructuralTierForScheduledDate, notifyHiddenIntentionsOfEventChange, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.6');
-        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.6');
+        const { buildEventRecord, getAllEvents, getActivePoolEvents, getActivePersistentEvents, getStructuralTierForScheduledDate, notifyHiddenIntentionsOfEventChange, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.7');
+        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.7');
         const expectedData = { events: getAllEvents(chatId), pendingEvents: pending };
         const isDetected = ev.origin === 'detected' || ev.npcOrigin === 'detected';
         const poolCap = getMaxActiveEvents();
@@ -146,7 +146,7 @@ async function approvePendingEvent(pendingId) {
 
         let preparedEvent = ev;
         if (ev.isNPC && (!Array.isArray(ev.participants) || !ev.participants.length)) {
-            const { completeEventParticipants } = await import('../llm/eventParticipants.js?v=1.4.6');
+            const { completeEventParticipants } = await import('../llm/eventParticipants.js?v=1.4.7');
             const completed = await completeEventParticipants(chatId, [{ ...ev, isNPC: true }], {});
             preparedEvent = completed.events[0] || ev;
         }
@@ -211,10 +211,10 @@ async function approveAllPending() {
         if (!pending.length) return;
 
         const chatId = getChatId();
-        const { buildEventRecord, getAllEvents, getActivePoolEvents, getActivePersistentEvents, getStructuralTierForScheduledDate, notifyHiddenIntentionsOfEventChange, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.6');
-        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.6');
+        const { buildEventRecord, getAllEvents, getActivePoolEvents, getActivePersistentEvents, getStructuralTierForScheduledDate, notifyHiddenIntentionsOfEventChange, MAX_ACTIVE_PERSISTENT_EVENTS } = await import('../data/events.js?v=1.4.7');
+        const { getMaxActiveEvents } = await import('../settings.js?v=1.4.7');
         const expectedData = { events: getAllEvents(chatId), pendingEvents: pending };
-        const { completeEventParticipants } = await import('../llm/eventParticipants.js?v=1.4.6');
+        const { completeEventParticipants } = await import('../llm/eventParticipants.js?v=1.4.7');
         const poolCap = getMaxActiveEvents();
         let currentActive = getActivePoolEvents(chatId).length;
         let currentPersistent = getActivePersistentEvents(chatId).length;

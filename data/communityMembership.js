@@ -1,12 +1,12 @@
-import { isNarrativeChatMessage } from '../llm/detectedEventValidation.js?v=1.4.6';
-import { hasExplicitNarrativeEvidence } from '../llm/persistentEvidence.js?v=1.4.6';
-import { declaredOwnerKeys, explicitProfileOwnership, identityComparisonKeys } from './characterLibraryAliases.js?v=1.4.6';
-import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.6';
-import { rosterLabels } from './characterIdentityAdmission.js?v=1.4.6';
+import { isNarrativeChatMessage } from '../llm/detectedEventValidation.js?v=1.4.7';
+import { hasExplicitNarrativeEvidence } from '../llm/persistentEvidence.js?v=1.4.7';
+import { declaredOwnerKeys, explicitProfileOwnership, identityComparisonKeys } from './characterLibraryAliases.js?v=1.4.7';
+import { makePrivateProjectionFilter } from './rumorPrivacy.js?v=1.4.7';
+import { rosterLabels } from './characterIdentityAdmission.js?v=1.4.7';
 // CL5: the existing library membership relation is canonical. Legacy
 // community.members is retained as input/display text, not a second ID table.
-import { normalizeCharacterLibrary, listCharacterProfiles, editCharacter, resolveCharacterId, resolveCharacterName, seedCharacterIdentities } from './characterLibrary.js?v=1.4.6';
-import { CHARACTER_LIMITS as L, nameKey, opaqueId, text, invalid, own } from './characterLibrarySchema.js?v=1.4.6';
+import { normalizeCharacterLibrary, listCharacterProfiles, editCharacter, resolveCharacterId, resolveCharacterName, seedCharacterIdentities } from './characterLibrary.js?v=1.4.7';
+import { CHARACTER_LIMITS as L, nameKey, opaqueId, text, invalid, own } from './characterLibrarySchema.js?v=1.4.7';
 
 export const COMMUNITY_TYPES=Object.freeze(['organization','school','business','informal group','faction','household','other']);
 export const communityAutomatic=library=>library.controls.communityAutomatic!==false;

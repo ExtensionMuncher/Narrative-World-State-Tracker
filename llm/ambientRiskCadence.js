@@ -1,14 +1,14 @@
-import * as snapshotStorage from '../data/storage.js?v=1.4.6';
+import * as snapshotStorage from '../data/storage.js?v=1.4.7';
 // Optional, narrow resolution proposals inside the existing World/Community cadence.
 // No new request, no transcript reads by the ART simulator, no direct scanner writes.
-import {readAmbientRiskView,commitAmbientThreatResolutions} from '../data/ambientRiskStorage.js?v=1.4.6';
-import {getChatData,readStoredRiskCommunities} from '../data/storage.js?v=1.4.6';
-import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.6';
-import {makePrivateProjectionFilter} from '../data/rumorPrivacy.js?v=1.4.6';
-import {currentEvidenceFloor} from './characterLibraryCadence.js?v=1.4.6';
-import {prepareEvidence} from './characterLibraryProposals.js?v=1.4.6';
-import {threatLabel} from '../data/ambientRiskThreats.js?v=1.4.6';
-import {CATEGORY_TYPES} from '../data/ambientRiskSchema.js?v=1.4.6';
+import {readAmbientRiskView,commitAmbientThreatResolutions} from '../data/ambientRiskStorage.js?v=1.4.7';
+import {getChatData,readStoredRiskCommunities} from '../data/storage.js?v=1.4.7';
+import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.7';
+import {makePrivateProjectionFilter} from '../data/rumorPrivacy.js?v=1.4.7';
+import {currentEvidenceFloor} from './characterLibraryCadence.js?v=1.4.7';
+import {prepareEvidence} from './characterLibraryProposals.js?v=1.4.7';
+import {threatLabel} from '../data/ambientRiskThreats.js?v=1.4.7';
+import {CATEGORY_TYPES} from '../data/ambientRiskSchema.js?v=1.4.7';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const normalize=x=>String(x??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const contains=(s,x)=>(' '+normalize(s)+' ').includes(' '+normalize(x)+' ');

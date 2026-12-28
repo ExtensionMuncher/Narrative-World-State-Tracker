@@ -1,11 +1,11 @@
-import * as snapshotStorage from '../data/storage.js?v=1.4.6';
-import { maintainCommunityIdentities } from '../data/communityMembership.js?v=1.4.6';
+import * as snapshotStorage from '../data/storage.js?v=1.4.7';
+import { maintainCommunityIdentities } from '../data/communityMembership.js?v=1.4.7';
 // Isolated extension to the existing World/Community cadence call.
-import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from '../data/storage.js?v=1.4.6';
-import { projectLegacyIdentitySources, IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js?v=1.4.6';
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
-import { profilePrompt, PROFILE_INSTRUCTIONS, prepareEvidence, applyCharacterProposals } from './characterLibraryProposals.js?v=1.4.6';
+import { readStoredCharacterLibrary, mutateStoredCharacterLibrary, getChatData } from '../data/storage.js?v=1.4.7';
+import { projectLegacyIdentitySources, IDENTITY_SOURCE_KEYS } from '../data/characterLibraryPersistence.js?v=1.4.7';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.7';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.7';
+import { profilePrompt, PROFILE_INSTRUCTIONS, prepareEvidence, applyCharacterProposals } from './characterLibraryProposals.js?v=1.4.7';
 const snapshotText=x=>JSON.stringify(x);
 const identitySources=chatId=>Object.fromEntries(IDENTITY_SOURCE_KEYS.map(k=>[k,getChatData(chatId,k)]));
 export function currentEvidenceFloor(day,snapshots,warmupFloor,stateFloor=null){

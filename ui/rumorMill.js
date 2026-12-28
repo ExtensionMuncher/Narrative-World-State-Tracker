@@ -1,15 +1,15 @@
 // Independent World State section. All model/author content is inserted as
 // text or form values; no dynamic HTML. Opening/filtering never generates.
-import { captureChatScope, isChatScopeActive, chatScopeKey } from '../utils.js?v=1.4.6';
-import { isEnabled, isPaused, getConnectionProfile, setConnectionProfile } from '../settings.js?v=1.4.6';
-import {interpretationKey,interpretationProfiles,generateSecretInterpretation} from '../llm/rumorSecretInterpretation.js?v=1.4.6';
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
-import { getAllCommunities } from '../data/communities.js?v=1.4.6';
-import { getSettingContextProfiles } from '../data/worldState.js?v=1.4.6';
+import { captureChatScope, isChatScopeActive, chatScopeKey } from '../utils.js?v=1.4.7';
+import { isEnabled, isPaused, getConnectionProfile, setConnectionProfile } from '../settings.js?v=1.4.7';
+import {interpretationKey,interpretationProfiles,generateSecretInterpretation} from '../llm/rumorSecretInterpretation.js?v=1.4.7';
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.7';
+import { getAllCommunities } from '../data/communities.js?v=1.4.7';
+import { getSettingContextProfiles } from '../data/worldState.js?v=1.4.7';
 import { getRumorState, getRumorControls, getRumorProfile, getVisibleRumors, seedRumor, changeRumor,
-    updateRumorControls, changeRumorExclusion, clearRumorSuppression, captureRumorSecretEditor, setRumorSecretPermission, captureRumorPermissions, isSecretDependent, isRumorSuppressed } from '../data/rumorMill.js?v=1.4.6';
-import { captureRumorSources } from '../data/rumorSources.js?v=1.4.6';
-import { runRumorMaintenance, getRumorMaintenanceStatus, cancelRumorMaintenance } from '../llm/rumorMaintenance.js?v=1.4.6';
+    updateRumorControls, changeRumorExclusion, clearRumorSuppression, captureRumorSecretEditor, setRumorSecretPermission, captureRumorPermissions, isSecretDependent, isRumorSuppressed } from '../data/rumorMill.js?v=1.4.7';
+import { captureRumorSources } from '../data/rumorSources.js?v=1.4.7';
+import { runRumorMaintenance, getRumorMaintenanceStatus, cancelRumorMaintenance } from '../llm/rumorMaintenance.js?v=1.4.7';
 
 const sessions=new WeakMap();
 const scopeLabels={ambient:'Ambient',cohort:'Cohort',community:'Community',standalone:'Standalone'};

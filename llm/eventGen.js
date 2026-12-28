@@ -1,6 +1,6 @@
-import { captureEventRumors, validateEventRumorBasis } from '../data/rumorEventConsumer.js?v=1.4.6';
-import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.6';
-import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
+import { captureEventRumors, validateEventRumorBasis } from '../data/rumorEventConsumer.js?v=1.4.7';
+import { captureRumorReader, recordText } from './rumorReader.js?v=1.4.7';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Event Generation — llm/eventGen.js
@@ -21,23 +21,23 @@ import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
 // world conditions, and active events before being proposed.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
-import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getExtraMoons, getForecast, getCalendarConfig } from '../data/worldState.js?v=1.4.6';
-import { getMoonConfig } from '../data/moons.js?v=1.4.6';
-import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
-import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js?v=1.4.6';
-import { getNotebook } from '../data/notebook.js?v=1.4.6';
-import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.4.6';
-import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.6';
-import { eventSemanticallyRepresentsIntention } from './hiddenIntentionsInjection.js?v=1.4.6';
-import { getHiddenIntentionsConfig } from '../settings.js?v=1.4.6';
-import { getAllCommunities } from '../data/communities.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { completeEventParticipants } from './eventParticipants.js?v=1.4.6';
-import { getChatData, setAllChatData } from '../data/storage.js?v=1.4.6';
-import { filterForwardNovelEvents } from './eventNovelty.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
+import { getCurrentDay, getEnabledConditions, getSettingContext, getMoonPhases, getExtraMoons, getForecast, getCalendarConfig } from '../data/worldState.js?v=1.4.7';
+import { getMoonConfig } from '../data/moons.js?v=1.4.7';
+import { projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.7';
+import { getTrackedEvents, getActivePersistentEvents, MAX_ACTIVE_PERSISTENT_EVENTS } from '../data/events.js?v=1.4.7';
+import { getNotebook } from '../data/notebook.js?v=1.4.7';
+import { getHiddenIntentions } from '../data/hiddenIntentions.js?v=1.4.7';
+import { buildAliasRegistry } from '../data/aliasRegistry.js?v=1.4.7';
+import { eventSemanticallyRepresentsIntention } from './hiddenIntentionsInjection.js?v=1.4.7';
+import { getHiddenIntentionsConfig } from '../settings.js?v=1.4.7';
+import { getAllCommunities } from '../data/communities.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { completeEventParticipants } from './eventParticipants.js?v=1.4.7';
+import { getChatData, setAllChatData } from '../data/storage.js?v=1.4.7';
+import { filterForwardNovelEvents } from './eventNovelty.js?v=1.4.7';
 
 // ── Internal prompts ──────────────────────────────────────────────────────
 

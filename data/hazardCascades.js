@@ -1,6 +1,6 @@
 // CP08: deterministic, bounded cross-domain opportunities. Same landing only;
 // no model, chat, forecast, V1 RNG or storage writer.
-import {NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom} from './naturalHazards.js?v=1.4.6';
+import {NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom} from './naturalHazards.js?v=1.4.7';
 export const CASCADE_LIMIT=384;
 const rules=[
  ['dry_lightning','wildfire',.18,3,4],

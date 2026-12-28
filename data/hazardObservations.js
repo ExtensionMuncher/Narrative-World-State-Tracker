@@ -1,15 +1,15 @@
-import {validateTypedWeather} from './weatherEvidence.js?v=1.4.6';
+import {validateTypedWeather} from './weatherEvidence.js?v=1.4.7';
 // CP04: bounded categorical committed observations; CP05 invokes its separate
 // atmospheric producer at successful forward boundaries. No forecast/chat
 // reads, wall clock, direct RNG, provider calls or extra persistence lane.
-import { defaultNaturalHazardRuntime } from './naturalHazards.js?v=1.4.6';
-import { advanceAtmosphericRuntime, validateAtmosphericRuntime, rebaseAtmosphericRuntime, atmosphericPhase, atmosphericDomainReady, ATMOSPHERIC_DEFS } from './atmosphericHazards.js?v=1.4.6';
+import { defaultNaturalHazardRuntime } from './naturalHazards.js?v=1.4.7';
+import { advanceAtmosphericRuntime, validateAtmosphericRuntime, rebaseAtmosphericRuntime, atmosphericPhase, atmosphericDomainReady, ATMOSPHERIC_DEFS } from './atmosphericHazards.js?v=1.4.7';
 
-import { advanceEnvironmentalRuntime,validateEnvironmentalRuntime,rebaseEnvironmentalRuntime,environmentalDomainReady,environmentalPhase,environmentalEvidence,ENVIRONMENTAL_DEFS } from './environmentalHazards.js?v=1.4.6';
+import { advanceEnvironmentalRuntime,validateEnvironmentalRuntime,rebaseEnvironmentalRuntime,environmentalDomainReady,environmentalPhase,environmentalEvidence,ENVIRONMENTAL_DEFS } from './environmentalHazards.js?v=1.4.7';
 
-import { advanceGeologicalRuntime,validateGeologicalRuntime,rebaseGeologicalRuntime,geologicalDomainReady,geologicalPhase,GEOLOGICAL_DEFS } from './geologicalHazards.js?v=1.4.6';
+import { advanceGeologicalRuntime,validateGeologicalRuntime,rebaseGeologicalRuntime,geologicalDomainReady,geologicalPhase,GEOLOGICAL_DEFS } from './geologicalHazards.js?v=1.4.7';
 
-import {advanceHazardCascades,validateHazardCascades,rebaseHazardCascades,cascadeIncidents} from './hazardCascades.js?v=1.4.6';
+import {advanceHazardCascades,validateHazardCascades,rebaseHazardCascades,cascadeIncidents} from './hazardCascades.js?v=1.4.7';
 
 export const OBSERVATION_LIMIT = 90;
 export const OPPORTUNITY_LIMIT = 90;

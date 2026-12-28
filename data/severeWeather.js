@@ -7,11 +7,11 @@
 // already-decided system into atmospheric 7-day forecast prose.
 // =============================================================================
 
-import { getChatData, setChatData, mutateChatData, captureWeatherWriteGuard } from './storage.js?v=1.4.6';
-import { prepareObservationAdvance, invalidateObservationContinuity, rebaseObservationRuntime, makeCommittedWeatherMarker, validateCommittedWeatherMarker, validateObservationRuntime, canonicalHazardProjection,formatHazardNarrative,formatHazardForecast,forecastHazardLabels } from './hazardObservations.js?v=1.4.6';
-import { getCurrentDay } from './worldState.js?v=1.4.6';
-import { captureChatScope } from '../utils.js?v=1.4.6';
-import { migrateWeatherAssessments, initializeWeatherAssessments } from './weatherAssessments.js?v=1.4.6';
+import { getChatData, setChatData, mutateChatData, captureWeatherWriteGuard } from './storage.js?v=1.4.7';
+import { prepareObservationAdvance, invalidateObservationContinuity, rebaseObservationRuntime, makeCommittedWeatherMarker, validateCommittedWeatherMarker, validateObservationRuntime, canonicalHazardProjection,formatHazardNarrative,formatHazardForecast,forecastHazardLabels } from './hazardObservations.js?v=1.4.7';
+import { getCurrentDay } from './worldState.js?v=1.4.7';
+import { captureChatScope } from '../utils.js?v=1.4.7';
+import { migrateWeatherAssessments, initializeWeatherAssessments } from './weatherAssessments.js?v=1.4.7';
 
 export const WEATHER_EVENT_DEFS = {
     severe_thunderstorm: {

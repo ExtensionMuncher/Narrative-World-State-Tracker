@@ -1,14 +1,14 @@
 // CL5: native World State community manager. Membership is a projection of
 // the Character Library; legacy text is retained without rewriting consumers.
-import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.6';
-import { getAllCommunities, addCommunity, updateCommunity, deleteCommunity, findSimilarCommunity, enrollCommunityMembers } from '../data/communities.js?v=1.4.6';
-import { readStoredCharacterLibrary } from '../data/storage.js?v=1.4.6';
-import { editStoredCharacterLibrary } from '../data/characterLibraryStorage.js?v=1.4.6';
-import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js?v=1.4.6';
-import { listCharacterProfiles } from '../data/characterLibrary.js?v=1.4.6';
-import { communityMembershipViews, communityAutomatic, setCommunityAutomatic, COMMUNITY_TYPES } from '../data/communityMembership.js?v=1.4.6';
-import { nameKey, CHARACTER_LIMITS as L } from '../data/characterLibrarySchema.js?v=1.4.6';
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getStoryOperationEpoch, getActiveStoryOperation } from '../lib/storyOperationLock.js?v=1.4.7';
+import { getAllCommunities, addCommunity, updateCommunity, deleteCommunity, findSimilarCommunity, enrollCommunityMembers } from '../data/communities.js?v=1.4.7';
+import { readStoredCharacterLibrary } from '../data/storage.js?v=1.4.7';
+import { editStoredCharacterLibrary } from '../data/characterLibraryStorage.js?v=1.4.7';
+import { readCharacterLibraryAliasProjection } from '../data/characterLibraryReader.js?v=1.4.7';
+import { listCharacterProfiles } from '../data/characterLibrary.js?v=1.4.7';
+import { communityMembershipViews, communityAutomatic, setCommunityAutomatic, COMMUNITY_TYPES } from '../data/communityMembership.js?v=1.4.7';
+import { nameKey, CHARACTER_LIMITS as L } from '../data/characterLibrarySchema.js?v=1.4.7';
 const container=()=>document.getElementById('nwst-communities-container');
 const el=(tag,cls='',txt='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
 const append=(node,...children)=>{node.append(...children);return node;};

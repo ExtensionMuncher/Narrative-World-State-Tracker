@@ -1,11 +1,11 @@
-import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
-import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
+import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.7';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.7';
 // Explicit UI decisions; no generation, narrative reads or side effects.
-import {normalizeControls,normalizeState,normalizeProjections,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,CATEGORY_TYPES,isActiveIncident} from './ambientRiskSchema.js?v=1.4.6';
-import {eligibleChar,allowedOutcomes,distribution} from './ambientRiskEngine.js?v=1.4.6';
-import {linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.6';
-import {randomUnit} from './ambientRiskRandom.js?v=1.4.6';
-import {genrePool,PRESET_TYPES,PRESET_NAMES,isPresetName,matchesPreset,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from './ambientRiskPresets.js?v=1.4.6';
+import {normalizeControls,normalizeState,normalizeProjections,SEVERITIES,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,CATEGORY_TYPES,isActiveIncident} from './ambientRiskSchema.js?v=1.4.7';
+import {eligibleChar,allowedOutcomes,distribution} from './ambientRiskEngine.js?v=1.4.7';
+import {linkOrStartThreat} from './ambientRiskThreats.js?v=1.4.7';
+import {randomUnit} from './ambientRiskRandom.js?v=1.4.7';
+import {genrePool,PRESET_TYPES,PRESET_NAMES,isPresetName,matchesPreset,isGeneratedPreset,isUserPreset,generatedPresetCount,GENERATED_PRESET_LIMIT} from './ambientRiskPresets.js?v=1.4.7';
 export const retainedRiskCategories=controls=>[...controls.categories,...Object.values(controls.presetProfiles??{}).flat(),...(controls.retiredCategories??[])];
 const orgTypes=new Set(['organization','school','business','faction']);
 const recoveryRanges={minor:[1,3],moderate:[4,14],severe:[15,60],critical:[15,60]};

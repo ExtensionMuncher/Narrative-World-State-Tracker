@@ -15,28 +15,28 @@
 //     Regen button, editable name/members/summary fields
 // =============================================================================
 
-import { captureRumorReader, recordText } from '../llm/rumorReader.js?v=1.4.6';
-import { refreshAmbientRiskUI } from './ambientRisk.js?v=1.4.6';
-import * as rumorUI from './rumorMill.js?v=1.4.6';
+import { captureRumorReader, recordText } from '../llm/rumorReader.js?v=1.4.7';
+import { refreshAmbientRiskUI } from './ambientRisk.js?v=1.4.7';
+import * as rumorUI from './rumorMill.js?v=1.4.7';
 const { refreshRumorMillUI } = rumorUI;
-import { refreshCommunityPanel, openNewCommunity } from './communityPanel.js?v=1.4.6';
-import { getChatId, nwstToast } from '../index.js?v=1.4.6';
+import { refreshCommunityPanel, openNewCommunity } from './communityPanel.js?v=1.4.7';
+import { getChatId, nwstToast } from '../index.js?v=1.4.7';
 import {
     getConditions,
     getCurrentDay,
     updateConditionContent,
     toggleConditionEnabled,
     getSettingContext
-} from '../data/worldState.js?v=1.4.6';
+} from '../data/worldState.js?v=1.4.7';
 import {
     getAllCommunities,
     addCommunity, updateCommunity, deleteCommunity,
     updateCommunitySummary
-} from '../data/communities.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from '../llm/connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from '../llm/tokenBudgets.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
-import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload } from '../llm/worldConditionEvidence.js?v=1.4.6';
+} from '../data/communities.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from '../llm/connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from '../llm/tokenBudgets.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
+import { buildWorldEvidenceSources, formatWorldEvidenceSources, collectRecentCastNames, validateWorldConditionPayload } from '../llm/worldConditionEvidence.js?v=1.4.7';
 
 // ── Dedicated system prompt for single-condition regeneration ──────────────
 // This is a focused, lighter version of the scanner's condition prompt.

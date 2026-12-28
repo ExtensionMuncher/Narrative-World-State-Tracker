@@ -1,10 +1,10 @@
 // Explicit, user-invoked profile assessment only. Never rolls a hazard.
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
-import { getSettingContext, getSettingContextProfiles } from '../data/worldState.js?v=1.4.6';
-import { makeDefaultWeatherProfile, getWeatherProfilesState, saveWeatherProfilesState, normalizeWeatherProfilesState } from '../data/severeWeather.js?v=1.4.6';
-import { captureWeatherAssessmentGuard, captureWeatherWriteGuard, mutateChatData } from '../data/storage.js?v=1.4.6';
-import { ASSESSMENT_IDS, assessmentInput, missingAssessmentIds, requiresAssessment, setWeatherAssessment, validLevel, legacyId } from '../data/weatherAssessments.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
+import { getSettingContext, getSettingContextProfiles } from '../data/worldState.js?v=1.4.7';
+import { makeDefaultWeatherProfile, getWeatherProfilesState, saveWeatherProfilesState, normalizeWeatherProfilesState } from '../data/severeWeather.js?v=1.4.7';
+import { captureWeatherAssessmentGuard, captureWeatherWriteGuard, mutateChatData } from '../data/storage.js?v=1.4.7';
+import { ASSESSMENT_IDS, assessmentInput, missingAssessmentIds, requiresAssessment, setWeatherAssessment, validLevel, legacyId } from '../data/weatherAssessments.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
 
 const GUIDE='Levels: very_low (exceptionally unlikely), low, neutral (ordinary or uncertain), elevated, high; numeric 0 only for demonstrably unsuitable geography or physical setting, never uncertainty. For the original 13 severe-weather classifications use the five text levels (the legacy engine has no zero multiplier). Assess regional susceptibility, not whether an event is happening now. Do not invent geography, seasons, infrastructure or specific event dates.';
 const SYSTEM='Classify ONLY the requested natural hazard IDs using the supplied weather-relevant regional facts. '+GUIDE+' Return JSON only: {"profiles":[{"id":"exact profile id","assessments":[{"id":"requested hazard id","level":"neutral"}]}]}. Do not repeat IDs, add unrequested keys or rewrite the profile. Omit an assessment if unable to answer.';

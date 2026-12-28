@@ -1,13 +1,13 @@
-import {hazardOwnedRiskRecord,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.6';
-import {formatIncidentNarrative} from './ambientRiskNarrative.js?v=1.4.6';
-import {presetEvent} from './ambientRiskPresets.js?v=1.4.6';
+import {hazardOwnedRiskRecord,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.7';
+import {formatIncidentNarrative} from './ambientRiskNarrative.js?v=1.4.7';
+import {presetEvent} from './ambientRiskPresets.js?v=1.4.7';
 // Read-only projection of already committed fictional risk records.
 // No raw narrative, freeform profile prose, RNG, provider or persistence.
-import {CATEGORY_TYPES,SEVERITIES,normalizeControls,normalizeState,normalizeProjections} from './ambientRiskSchema.js?v=1.4.6';
-import {eligibleChar,allowedOutcomes} from './ambientRiskEngine.js?v=1.4.6';
-import {effectiveRiskControls,retainedRiskCategories} from './ambientRiskActions.js?v=1.4.6';
-import {applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.6';
-import {nameKey} from './characterLibrarySchema.js?v=1.4.6';
+import {CATEGORY_TYPES,SEVERITIES,normalizeControls,normalizeState,normalizeProjections} from './ambientRiskSchema.js?v=1.4.7';
+import {eligibleChar,allowedOutcomes} from './ambientRiskEngine.js?v=1.4.7';
+import {effectiveRiskControls,retainedRiskCategories} from './ambientRiskActions.js?v=1.4.7';
+import {applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.7';
+import {nameKey} from './characterLibrarySchema.js?v=1.4.7';
 
 export const DELIVERY_LIMITS=Object.freeze({dailyCount:2,dailyChars:800,ongoingCount:3,ongoingChars:800});
 const orgTypes=new Set(['organization','school','business','faction']);

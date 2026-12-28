@@ -1,13 +1,13 @@
-import {isNaturalHazardOwnedText,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.6';
+import {isNaturalHazardOwnedText,hazardOwnedRiskCategory} from './hazardOwnership.js?v=1.4.7';
 // CP1: detached, deterministic daily candidate evaluator. Native storage,
 // chronology transactions, skip reservoir, approval UI and PT simulation are
 // intentionally not wired. Only narrow, day-valid input projections are read.
 import { CATEGORY_TYPES, SCOPES, SEVERITIES, LIMITS, dayNumber, normalizeControls,
-    normalizeState, normalizeProjections, isActiveIncident, capacity } from './ambientRiskSchema.js?v=1.4.6';
-import { randomUnit, weightedChoice, occurrenceKey } from './ambientRiskRandom.js?v=1.4.6';
-import { choosePresetEvent } from './ambientRiskPresets.js?v=1.4.6';
-import {advanceThreats,linkOrStartThreat,threatMultiplier,organizationThreatMultiplier,applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.6';
-import { SUSCEPTIBILITY } from './characterLibrarySchema.js?v=1.4.6';
+    normalizeState, normalizeProjections, isActiveIncident, capacity } from './ambientRiskSchema.js?v=1.4.7';
+import { randomUnit, weightedChoice, occurrenceKey } from './ambientRiskRandom.js?v=1.4.7';
+import { choosePresetEvent } from './ambientRiskPresets.js?v=1.4.7';
+import {advanceThreats,linkOrStartThreat,threatMultiplier,organizationThreatMultiplier,applyThreatDecisions} from './ambientRiskThreats.js?v=1.4.7';
+import { SUSCEPTIBILITY } from './characterLibrarySchema.js?v=1.4.7';
 
 const enabled = c => c.enabled && !c.excluded && c.weight > 0 && !hazardOwnedRiskCategory(c);
 const clamp = (v,min,max) => Math.max(min,Math.min(max,v));

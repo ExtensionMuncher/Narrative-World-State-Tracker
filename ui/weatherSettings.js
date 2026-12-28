@@ -1,13 +1,13 @@
 // CP03: presentation and explicit editor transactions only. V1/V2 engine and
 // assessment/persistence contracts remain owned by their existing modules.
-import { nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getCurrentDay } from '../data/worldState.js?v=1.4.6';
-import { captureWeatherAssessmentGuard } from '../data/storage.js?v=1.4.6';
-import { getWeatherProfilesState, saveWeatherProfilesState, setActiveWeatherProfile, deleteWeatherProfile, makeDefaultWeatherProfile, upsertWeatherProfile, profileSummary, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS } from '../data/severeWeather.js?v=1.4.6';
-import { observationSummary, atmosphericProjection, environmentalProjection, geologicalProjection } from '../data/hazardObservations.js?v=1.4.6';
-import { NATURAL_HAZARD_DEFS } from '../data/naturalHazards.js?v=1.4.6';
-import { ASSESSMENT_IDS, setWeatherAssessment, invalidateWeatherAssessment, missingAssessmentIds } from '../data/weatherAssessments.js?v=1.4.6';
-import { analyzeSettingContextToWeatherProfile, analyzeRegionalHazardsForProfiles, planWeatherProfileReconciliation } from '../llm/weatherProfile.js?v=1.4.6';
+import { nwstToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getCurrentDay } from '../data/worldState.js?v=1.4.7';
+import { captureWeatherAssessmentGuard } from '../data/storage.js?v=1.4.7';
+import { getWeatherProfilesState, saveWeatherProfilesState, setActiveWeatherProfile, deleteWeatherProfile, makeDefaultWeatherProfile, upsertWeatherProfile, profileSummary, WEATHER_EVENT_DEFS, REGIONAL_HAZARD_LEVELS } from '../data/severeWeather.js?v=1.4.7';
+import { observationSummary, atmosphericProjection, environmentalProjection, geologicalProjection } from '../data/hazardObservations.js?v=1.4.7';
+import { NATURAL_HAZARD_DEFS } from '../data/naturalHazards.js?v=1.4.7';
+import { ASSESSMENT_IDS, setWeatherAssessment, invalidateWeatherAssessment, missingAssessmentIds } from '../data/weatherAssessments.js?v=1.4.7';
+import { analyzeSettingContextToWeatherProfile, analyzeRegionalHazardsForProfiles, planWeatherProfileReconciliation } from '../llm/weatherProfile.js?v=1.4.7';
 
 const tabs = ['Overview','Weather','Geological','Environmental','Profiles','History'];
 const slug = s => s.toLowerCase();

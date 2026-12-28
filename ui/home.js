@@ -20,9 +20,9 @@ import {
     nwstToast,
     updateStatusLabel,
     updatePauseButton
-} from '../index.js?v=1.4.6';
+} from '../index.js?v=1.4.7';
 
-import { isEnabled } from '../settings.js?v=1.4.6';
+import { isEnabled } from '../settings.js?v=1.4.7';
 import {
     getCurrentDay,
     updateCurrentDay,
@@ -32,15 +32,15 @@ import {
     getDayBoundarySnapshots,
     getSeasonConfig,
     getExtraMoons,
-    getCondition } from '../data/worldState.js?v=1.4.6';
-import { getEventsGroupedByTier } from '../data/events.js?v=1.4.6';
-import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena, refreshExtraMoons } from '../llm/dayAdvancement.js?v=1.4.6';
-import { executeTimeSkip } from '../llm/timeskip.js?v=1.4.6';
-import { enabledMoonSlots, projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.6';
-import { getMoonConfig } from '../data/moons.js?v=1.4.6';
-import { getScannerHealth } from '../llm/scanner.js?v=1.4.6';
-import { getNagerHolidaysForCurrentDate } from '../data/nagerDate.js?v=1.4.6';
-import { getWeatherHomeStatus } from '../data/severeWeather.js?v=1.4.6';
+    getCondition } from '../data/worldState.js?v=1.4.7';
+import { getEventsGroupedByTier } from '../data/events.js?v=1.4.7';
+import { advanceToNextDay, restorePreviousDay, regenerateForecastOnly, regenerateMoonPhasesFromDate, setMoonPhaseAnchor, computeLunarAngleFromDate, getLunarAngle, setLunarAngle, generateMoonPhases, getMoonPhaseNames, getMoonPhaseForAngle, computeSeason, buildMoonPhenomenaOptions, normalizeMoonPhenomena, refreshExtraMoons } from '../llm/dayAdvancement.js?v=1.4.7';
+import { executeTimeSkip } from '../llm/timeskip.js?v=1.4.7';
+import { enabledMoonSlots, projectMoonStrips } from '../lib/moonIdentity.js?v=1.4.7';
+import { getMoonConfig } from '../data/moons.js?v=1.4.7';
+import { getScannerHealth } from '../llm/scanner.js?v=1.4.7';
+import { getNagerHolidaysForCurrentDate } from '../data/nagerDate.js?v=1.4.7';
+import { getWeatherHomeStatus } from '../data/severeWeather.js?v=1.4.7';
 
 // ── Moon phenomenon descriptions (UI-only — NOT injected into prompts) ────
 const MOON_PHENOMENA_DESCRIPTIONS = {
@@ -663,6 +663,9 @@ async function saveCurrentDayEdit() {
         }
     }
 
+    // An edited date invalidates the old forecast as lunar visibility evidence.
+    const lunarDateChanged = day.dateDisplay !== oldDateDisplay || day.dateSub !== (existingDay?.dateSub || '');
+    if (lunarDateChanged) day.moonForecastStale = true;
     await updateCurrentDay(chatId, day);
 
     // ── Recalculate lunar angle if the date changed ──────────────
@@ -670,14 +673,14 @@ async function saveCurrentDayEdit() {
     // semantically to compute a meaningful lunar angle from scratch.
     // This handles narrative dates like "Seventh Day of the Waxing Moon",
     // "Full Moon Festival", "11/7/1125", "Day 14", etc.
-    if (day.dateDisplay && day.dateDisplay !== oldDateDisplay) {
-        const newAngle = computeLunarAngleFromDate(day.dateDisplay);
+    if (lunarDateChanged) {
+        const newAngle = day.dateDisplay ? computeLunarAngleFromDate(day.dateDisplay, day.dateSub, chatId) : getLunarAngle(chatId);
         const phaseInfo = getMoonPhaseForAngle(newAngle);
         const primaryEnabled=!!enabledMoonSlots(getMoonConfig(chatId)).primary;
         if (primaryEnabled) await setLunarAngle(chatId, newAngle);
         // Compute phenomena in context of the edited day
         const cycleDays = getMoonConfig(chatId).moonCycleDays || 29.53058867;
-        const phenOptions = buildMoonPhenomenaOptions(chatId, day, { cycleDays });
+        const phenOptions = buildMoonPhenomenaOptions(chatId, getCurrentDay(chatId), { cycleDays });
         const newMoonPhases = generateMoonPhases(newAngle, 7, 0, phenOptions);
         if (primaryEnabled) await replaceMoonPhases(chatId, newMoonPhases);
         await refreshExtraMoons(chatId,0,phenOptions);
@@ -1048,7 +1051,9 @@ function refreshMoonDisplay() {
     const buildMoonDay = (moon, i, legacyFallback) => {
         const todayClass = i === 0 ? ' nwst-today' : '';
         let phenomena = [];
-        if (moon.phenomena && Array.isArray(moon.phenomena)) {
+        if (moonConfig.enableMoonPhenomena === false) {
+            // Hide any stored legacy/manual tags while the master switch is off.
+        } else if (moon.phenomena && Array.isArray(moon.phenomena)) {
             const manualLabels = Array.isArray(moon.manualPhenomena) ? moon.manualPhenomena : [];
             phenomena = normalizeMoonPhenomena(moon.phenomena, {
                 allowStandaloneBloodMoon: manualLabels.includes('🌕 Blood Moon')

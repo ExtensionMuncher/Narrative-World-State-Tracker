@@ -1,15 +1,15 @@
 // Read-only compatibility adapter and native CL2 readers. Existing CL1
 // entry points remain available for callers with an explicit pure bundle.
-import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
-import { getAllEvents } from './events.js?v=1.4.6';
-import { getAllCommunities } from './communities.js?v=1.4.6';
-import { getNotebook } from './notebook.js?v=1.4.6';
-import { getManualAliases, getAutoAliasBlacklist } from './aliasRegistry.js?v=1.4.6';
-import { getUserCharacterIdentity } from './secretsMeta.js?v=1.4.6';
-import { buildPublicAliasProjection } from './characterLibraryAliases.js?v=1.4.6';
-import { communityMembershipView, projectRiskCommunities as riskCommunities } from './communityMembership.js?v=1.4.6';
-import { readStoredCharacterLibrary } from './storage.js?v=1.4.6';
-import { listCharacterProfiles, resolveCharacterName, referenceCharacter, projectCommunityCharacters, projectRiskCharacters } from './characterLibrary.js?v=1.4.6';
+import { getChatId, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
+import { getAllEvents } from './events.js?v=1.4.7';
+import { getAllCommunities } from './communities.js?v=1.4.7';
+import { getNotebook } from './notebook.js?v=1.4.7';
+import { getManualAliases, getAutoAliasBlacklist } from './aliasRegistry.js?v=1.4.7';
+import { getUserCharacterIdentity } from './secretsMeta.js?v=1.4.7';
+import { buildPublicAliasProjection } from './characterLibraryAliases.js?v=1.4.7';
+import { communityMembershipView, projectRiskCommunities as riskCommunities } from './communityMembership.js?v=1.4.7';
+import { readStoredCharacterLibrary } from './storage.js?v=1.4.7';
+import { listCharacterProfiles, resolveCharacterName, referenceCharacter, projectCommunityCharacters, projectRiskCharacters } from './characterLibrary.js?v=1.4.7';
 
 export function readCharacterLibraryAliasProjection(chatId=getChatId()){
     if(!chatId || chatId!==getChatId())throw new Error('Character Library chat changed.');
@@ -49,7 +49,7 @@ export function readPersistedRiskCharacters(chatId,day){
     return projectRiskCharacters(readStoredCharacterLibrary(chatId).library,day);
 }
 
-export { projectRiskCommunities } from './communityMembership.js?v=1.4.6';
+export { projectRiskCommunities } from './communityMembership.js?v=1.4.7';
 
 export function readPersistedCommunityMembership(chatId,communityId){
     const c=getAllCommunities(chatId).find(c=>c.id===communityId);

@@ -17,8 +17,8 @@
 //   retries automatically until data is obtained.
 // =============================================================================
 
-import { getCalendarConfig, saveCalendarConfig, getCurrentDay } from './worldState.js?v=1.4.6';
-import { parseCurrentCalendarDate, addDaysToDate, daysBetweenCalendarDates, monthNamesFor, isGregorianCompatibleCalendar } from '../lib/calendarMath.js?v=1.4.6';
+import { getCalendarConfig, saveCalendarConfig, getCurrentDay } from './worldState.js?v=1.4.7';
+import { parseCurrentCalendarDate, addDaysToDate, daysBetweenCalendarDates, monthNamesFor, isGregorianCompatibleCalendar } from '../lib/calendarMath.js?v=1.4.7';
 
 export const NAGER_HOLIDAY_TYPES = ['Public', 'Bank', 'School', 'Authorities', 'Optional', 'Observance'];
 export const NAGER_DEFAULT_UPCOMING_DAYS = 7;

@@ -1,7 +1,7 @@
 // Separate native context undo carrier. Logical API remains the original
 // ordered array. Only legacy weather payloads are interned; other fields and
 // unknown legacy rows remain intact. No dependency on live weather or story pool.
-import {packWeatherSnapshots,unpackWeatherSnapshots,readWeatherSnapshotRow,validateWeatherSnapshotArchive,hasPackedWeatherSnapshots,snapshotArchiveChecksum} from './weatherSnapshotCodec.js?v=1.4.6';
+import {packWeatherSnapshots,unpackWeatherSnapshots,readWeatherSnapshotRow,validateWeatherSnapshotArchive,hasPackedWeatherSnapshots,snapshotArchiveChecksum} from './weatherSnapshotCodec.js?v=1.4.7';
 const CODEC='nwst-context-snapshot-pool',VERSION=1;
 const clone=x=>JSON.parse(JSON.stringify(x));
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);

@@ -41,7 +41,7 @@ import {
     getChatData,
     setChatData,
     deleteChatData
-} from './storage.js?v=1.4.6';
+} from './storage.js?v=1.4.7';
 
 // ── Unique ID generator ───────────────────────────────────────────────────
 
@@ -409,7 +409,7 @@ async function notifyHiddenIntentionsKnowledgeChange(chatId, actors, reason = 'S
     const names = Array.from(new Set((Array.isArray(actors) ? actors : []).map(x => String(x || '').trim()).filter(Boolean)));
     if (!names.length) return;
     try {
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.7');
         await markHiddenIntentionsDirty(chatId, names, reason, { worldDirty: false });
     } catch (e) {
         console.warn('[NWST Notebook] Could not mark Hidden Intentions dirty after knowledge change:', e);
@@ -806,7 +806,7 @@ export function buildFallbackSecretTriggerAnchors(secretData) {
 export async function clearNotebook(chatId) {
     await deleteChatData(chatId, 'notebook');
     try {
-        const { resetHiddenIntentionsState } = await import('./hiddenIntentions.js?v=1.4.6');
+        const { resetHiddenIntentionsState } = await import('./hiddenIntentions.js?v=1.4.7');
         await resetHiddenIntentionsState(chatId);
     } catch (e) {
         console.warn('[NWST Notebook] Could not reset Hidden Intentions runtime state:', e);

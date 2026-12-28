@@ -1,4 +1,4 @@
-import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} from '../llm/initializationRecovery.js?v=1.4.6';
+import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} from '../llm/initializationRecovery.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST Storage Layer — data/storage.js
@@ -43,20 +43,20 @@ import {INITIALIZATION_KEY, markInitializationUncertain, pendingInitialization} 
 //   chatMetadata["nwst:weatherProfiles"]              (per-chat severe-weather regions/state)
 //   chatMetadata["nwst:snapshots"]                  (day/rewind history)
 //   chatMetadata["nwst:contextSnapshots"]           (manual profile/context undo history)
-import { packWeatherSnapshots, unpackWeatherSnapshots, hasPackedWeatherSnapshots, projectWeatherSnapshotRows, readWeatherSnapshotRow } from './weatherSnapshotCodec.js?v=1.4.6';
-import {packContextSnapshots,unpackContextSnapshots,hasPackedContextSnapshots,projectContextSnapshotHeaders,readContextSnapshotRow} from './contextSnapshotCodec.js?v=1.4.6';
-import { ART_KEYS, decodeRiskBundle, encodeRiskBundle, validateRiskSnapshots, mergeRiskImport, rebaseRisk, rewindRisk, elapsed } from './ambientRiskTimeline.js?v=1.4.6';
-import { reservePotentialExposure } from './rumorExposure.js?v=1.4.6';
-import { reconcileSecretGrants } from './rumorProjection.js?v=1.4.6';
-import { defaultRumorMill, defaultRumorControls, normalizeRumorMill, normalizeRumorControls } from './rumorSchema.js?v=1.4.6';
+import { packWeatherSnapshots, unpackWeatherSnapshots, hasPackedWeatherSnapshots, projectWeatherSnapshotRows, readWeatherSnapshotRow } from './weatherSnapshotCodec.js?v=1.4.7';
+import {packContextSnapshots,unpackContextSnapshots,hasPackedContextSnapshots,projectContextSnapshotHeaders,readContextSnapshotRow} from './contextSnapshotCodec.js?v=1.4.7';
+import { ART_KEYS, decodeRiskBundle, encodeRiskBundle, validateRiskSnapshots, mergeRiskImport, rebaseRisk, rewindRisk, elapsed } from './ambientRiskTimeline.js?v=1.4.7';
+import { reservePotentialExposure } from './rumorExposure.js?v=1.4.7';
+import { reconcileSecretGrants } from './rumorProjection.js?v=1.4.7';
+import { defaultRumorMill, defaultRumorControls, normalizeRumorMill, normalizeRumorControls } from './rumorSchema.js?v=1.4.7';
 import { CHARACTER_KEYS, CHARACTER_STATE, CHARACTER_CONTROLS, IDENTITY_SOURCE_KEYS, decodeCharacterBundle,
-    encodeCharacterBundle, seedLegacyCharacterBundle, rewindCharacterBundle, validateCharacterSnapshots } from './characterLibraryPersistence.js?v=1.4.6';
-import { projectLegacyIdentitySources } from './characterLibraryPersistence.js?v=1.4.6';
-import { communityMetadata, upgradeCommunityMembership, maintainCommunityIdentities, projectRiskCommunities } from './communityMembership.js?v=1.4.6';
-import { defaultCharacterLibraryState, defaultCharacterLibraryControls, invalid, nameKey } from './characterLibrarySchema.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.6';
-import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.6';
+    encodeCharacterBundle, seedLegacyCharacterBundle, rewindCharacterBundle, validateCharacterSnapshots } from './characterLibraryPersistence.js?v=1.4.7';
+import { projectLegacyIdentitySources } from './characterLibraryPersistence.js?v=1.4.7';
+import { communityMetadata, upgradeCommunityMembership, maintainCommunityIdentities, projectRiskCommunities } from './communityMembership.js?v=1.4.7';
+import { defaultCharacterLibraryState, defaultCharacterLibraryControls, invalid, nameKey } from './characterLibrarySchema.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { getActiveStoryOperation, getStoryOperationEpoch } from '../lib/storyOperationLock.js?v=1.4.7';
+import { captureChatScope, chatScopeKey, isChatScopeActive } from '../utils.js?v=1.4.7';
 //   chatMetadata["nwst:seasonConfig"]
 //   chatMetadata["nwst:calendarConfig"]
 //

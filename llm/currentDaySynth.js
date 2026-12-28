@@ -9,19 +9,19 @@
 // This transforms raw date/weather data into an atmospheric, narrative block.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
 import {
     getCurrentDay, updateCurrentDay, getForecast,
     getEnabledConditions, getSettingContext, getCalendarConfig
-} from '../data/worldState.js?v=1.4.6';
-import { getActiveEvents } from '../data/events.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { getComputedSeason } from './dayAdvancement.js?v=1.4.6';
-import { getSevereWeatherConstraint, getWeatherProfileForecastContext, captureCurrentObservationContext } from '../data/severeWeather.js?v=1.4.6';
-import { captureRumorReader, protectReplacement } from './rumorReader.js?v=1.4.6';
-import { validateTypedWeather } from '../data/weatherEvidence.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
+} from '../data/worldState.js?v=1.4.7';
+import { getActiveEvents } from '../data/events.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { getComputedSeason } from './dayAdvancement.js?v=1.4.7';
+import { getSevereWeatherConstraint, getWeatherProfileForecastContext, captureCurrentObservationContext } from '../data/severeWeather.js?v=1.4.7';
+import { captureRumorReader, protectReplacement } from './rumorReader.js?v=1.4.7';
+import { validateTypedWeather } from '../data/weatherEvidence.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
 
 // ── Internal prompt (NOT user-editable) ───────────────────────────────────
 

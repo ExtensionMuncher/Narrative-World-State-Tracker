@@ -1,7 +1,7 @@
 // CP05 narrative-only conditional atmospheric producers. No LLM, forecast,
 // conversation, clock, ART or V1 RNG dependencies. Rates are provisional
 // per eligible landing-day / parent, not real-world meteorological statistics.
-import { NATURAL_HAZARD_DEFS, isValidAssessment, naturalHazardRandom } from './naturalHazards.js?v=1.4.6';
+import { NATURAL_HAZARD_DEFS, isValidAssessment, naturalHazardRandom } from './naturalHazards.js?v=1.4.7';
 
 export const ATMOSPHERIC_REVISION=1;
 export const ATMOSPHERIC_OPPORTUNITY_LIMIT=256;

@@ -26,14 +26,14 @@
 // are applied, so a deliberate manual group can still override a suppression.
 // =============================================================================
 
-import { getChatId } from '../utils.js?v=1.4.6';
-import { getAllSecrets } from './notebook.js?v=1.4.6';
-import { getHiddenIntentions } from './hiddenIntentions.js?v=1.4.6';
-import { getAllEvents } from './events.js?v=1.4.6';
-import { getAllCommunities } from './communities.js?v=1.4.6';
-import { getUserCharacterIdentity } from './secretsMeta.js?v=1.4.6';
-import { getChatData, setChatData } from './storage.js?v=1.4.6';
-import { toCanonicalId, normalizeBlacklistAliases, aliasOverlapMatch, buildAliasRegistryFromSources } from './aliasRegistryCore.js?v=1.4.6';
+import { getChatId } from '../utils.js?v=1.4.7';
+import { getAllSecrets } from './notebook.js?v=1.4.7';
+import { getHiddenIntentions } from './hiddenIntentions.js?v=1.4.7';
+import { getAllEvents } from './events.js?v=1.4.7';
+import { getAllCommunities } from './communities.js?v=1.4.7';
+import { getUserCharacterIdentity } from './secretsMeta.js?v=1.4.7';
+import { getChatData, setChatData } from './storage.js?v=1.4.7';
+import { toCanonicalId, normalizeBlacklistAliases, aliasOverlapMatch, buildAliasRegistryFromSources } from './aliasRegistryCore.js?v=1.4.7';
 export { toCanonicalId };
 
 // ── Manual alias storage ──────────────────────────────────────────────────

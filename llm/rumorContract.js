@@ -1,7 +1,7 @@
 // Dedicated rumor response validator. Pure, no request dispatch or host access.
 // Structural violations reject the entire response; factual escalation is
 // deliberately not applied by this layer.
-import { SCOPES, TRUTH, PERSISTENCE, normalizeClaim } from '../data/rumorSchema.js?v=1.4.6';
+import { SCOPES, TRUTH, PERSISTENCE, normalizeClaim } from '../data/rumorSchema.js?v=1.4.7';
 const definitions = {
     create: { required:['op','scope','audienceLabel','communityIds','locationLabel','claim','summary','persistence','initialHeat','initialCredibility','originKind','sourceRefs','note'], optional:[] },
     update: { required:['op','id','heatDelta','credibilityDelta','truthProposal','sourceRefs','evidenceKind','evidenceProposition','note'], optional:['claim','summary'] },

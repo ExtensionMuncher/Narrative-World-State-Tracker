@@ -1,10 +1,10 @@
-import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.6';
-import { splitMemberText, clearlyNonIndividual, automaticIndividual } from '../data/characterIdentityAdmission.js?v=1.4.6';
+import { isNarrativeChatMessage } from './detectedEventValidation.js?v=1.4.7';
+import { splitMemberText, clearlyNonIndividual, automaticIndividual } from '../data/characterIdentityAdmission.js?v=1.4.7';
 // Bounded, conservative extractive proposal contract. No extra LLM call.
-import { normalizeCharacterLibrary, listCharacterProfiles, seedCharacterIdentities } from '../data/characterLibrary.js?v=1.4.6';
-import { CHARACTER_LIMITS as L, nameKey, record, newCharacterId, own } from '../data/characterLibrarySchema.js?v=1.4.6';
-import { identityComparisonKeys, declaredOwnerKeys, explicitProfileOwnership } from '../data/characterLibraryAliases.js?v=1.4.6';
-import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.6';
+import { normalizeCharacterLibrary, listCharacterProfiles, seedCharacterIdentities } from '../data/characterLibrary.js?v=1.4.7';
+import { CHARACTER_LIMITS as L, nameKey, record, newCharacterId, own } from '../data/characterLibrarySchema.js?v=1.4.7';
+import { identityComparisonKeys, declaredOwnerKeys, explicitProfileOwnership } from '../data/characterLibraryAliases.js?v=1.4.7';
+import { makePrivateProjectionFilter } from '../data/rumorPrivacy.js?v=1.4.7';
 const MAX=4, MAX_PROJECTION=2400;
 const fullSourceEvidence=new WeakMap();
 const initializationEvidence=new WeakMap();

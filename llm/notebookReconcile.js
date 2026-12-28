@@ -23,15 +23,15 @@
 //     tone, pressure) are handled by keyed-replace and are left alone.
 // =============================================================================
 
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
 import {
     getCoreField, getMysteryField, getNotebook, saveNotebook
-} from '../data/notebook.js?v=1.4.6';
-import { beginMutationBatch, recordMutation, commitMutationBatch } from '../data/notebookHistory.js?v=1.4.6';
-import { getChatId, nwstToast } from '../index.js?v=1.4.6';
-import { captureRumorReader } from './rumorReader.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
+} from '../data/notebook.js?v=1.4.7';
+import { beginMutationBatch, recordMutation, commitMutationBatch } from '../data/notebookHistory.js?v=1.4.7';
+import { getChatId, nwstToast } from '../index.js?v=1.4.7';
+import { captureRumorReader } from './rumorReader.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
 
 // Field → bucket map for the three reconcilable ledger fields.
 const RECONCILE_FIELDS = {

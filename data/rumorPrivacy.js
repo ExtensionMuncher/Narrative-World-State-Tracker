@@ -1,6 +1,6 @@
 // Local best-effort redaction. No private text or matching diagnostics leave
 // this adapter. Similarity does not establish public visibility.
-import { normalizeClaim } from './rumorSchema.js?v=1.4.6';
+import { normalizeClaim } from './rumorSchema.js?v=1.4.7';
 const privateMarkers = /\b(?:strictly private|author[- ]only|not publicly known|nobody knows|known only to|hidden intention|secretly intends|privately plans|unrevealed|private thought)\b/i;
 const words = s => normalizeClaim(s).match(/[\p{L}\p{N}]+/gu) || [];
 function grams(tokens, n) {

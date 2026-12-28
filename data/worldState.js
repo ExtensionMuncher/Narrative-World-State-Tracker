@@ -1,5 +1,5 @@
-import * as snapshotStorage from './storage.js?v=1.4.6';
-import {naturalHazardForecastAuthority,projectAdvisoryForecast} from './weatherEvidence.js?v=1.4.6';
+import * as snapshotStorage from './storage.js?v=1.4.7';
+import {naturalHazardForecastAuthority,projectAdvisoryForecast} from './weatherEvidence.js?v=1.4.7';
 /* eslint-disable */
 // =============================================================================
 // NWST World State Data Module — data/worldState.js
@@ -29,14 +29,14 @@ import {
     setChatData,
     DEFAULT_SEASON_CONFIG,
     DEFAULT_CALENDAR_CONFIG
-} from './storage.js?v=1.4.6';
-import { getMaxSnapshotCount } from '../settings.js?v=1.4.6';
-import { dlog } from "../lib/debug.js?v=1.4.6";
-import { normalizeDateSub } from "../utils.js?v=1.4.6";
+} from './storage.js?v=1.4.7';
+import { getMaxSnapshotCount } from '../settings.js?v=1.4.7';
+import { dlog } from "../lib/debug.js?v=1.4.7";
+import { normalizeDateSub } from "../utils.js?v=1.4.7";
 
 async function notifyHiddenIntentionsWorldChange(chatId, reason = 'World state changed.') {
     try {
-        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+        const { markHiddenIntentionsDirty } = await import('../llm/hiddenIntentions.js?v=1.4.7');
         await markHiddenIntentionsDirty(chatId, [], reason, { worldDirty: true });
     } catch (e) {
         console.warn('[NWST WorldState] Could not mark Hidden Intentions world state dirty:', e);
@@ -85,7 +85,7 @@ export async function saveWorldState(chatId, worldState, validate = null, charac
     }
 
     if(characterRewind){
-        const {restoreStoredCharacterTimeline}=await import('./characterLibraryStorage.js?v=1.4.6');
+        const {restoreStoredCharacterTimeline}=await import('./characterLibraryStorage.js?v=1.4.7');
         await restoreStoredCharacterTimeline(chatId,characterRewind.state,normalized,validate,characterRewind.ambientRiskState);
     }else await setChatData(chatId, 'worldState', normalized, validate);
 }
@@ -149,9 +149,18 @@ export function getForecast(chatId) {
  * @param {string} chatId
  * @param {object[]} forecast - Array of 7 forecast entries
  */
-export async function replaceForecast(chatId, forecast, validate = null) {
+export async function replaceForecast(chatId, forecast, validate = null, { lunarAuthority = true } = {}) {
     const ws = getWorldState(chatId);
     ws.forecast = projectAdvisoryForecast(forecast,naturalHazardForecastAuthority(getChatData(chatId,'weatherProfiles')),getCalendarConfig(chatId).weekDays);
+    // Committing an array does not prove the landing day's weather is known.
+    // A relabel of the previous forecast is likewise not new weather evidence.
+    if (lunarAuthority && ws.currentDay) {
+        const today = Array.isArray(ws.forecast) ? ws.forecast[0] : null;
+        const weather = [today?.description, today?.weather].find(value => typeof value === 'string' && value.trim());
+        const known = typeof weather === 'string' && !['unknown','unavailable','not set','indeterminate'].some(word => weather.toLowerCase().includes(word));
+        if (known) delete ws.currentDay.moonForecastStale;
+        else ws.currentDay.moonForecastStale = true;
+    }
     await saveWorldState(chatId, ws, validate);
 }
 
@@ -641,12 +650,12 @@ export async function deleteSnapshot(chatId, rangeKey) {
 }
 
 export async function commitDayAdvanceSnapshot(chatId, rangeKey) {
-    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.6');
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.7');
     return commitAmbientRiskBoundary(chatId,rangeKey,'daily');
 }
 
 export async function commitTimeSkipSnapshot(chatId, rangeKey, options = {}) {
-    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.6');
+    const {commitAmbientRiskBoundary}=await import('./ambientRiskStorage.js?v=1.4.7');
     return commitAmbientRiskBoundary(chatId,rangeKey,'skip',options);
 }
 

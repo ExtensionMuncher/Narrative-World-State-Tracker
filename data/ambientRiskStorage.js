@@ -1,16 +1,16 @@
-import * as snapshotStorage from './storage.js?v=1.4.6';
-import {establishRiskObservability} from './ambientRiskObservability.js?v=1.4.6';
-import {captureNarrationSource,narrateIncidentWithLLM,notifyPCEventPopup} from './ambientRiskNarrative.js?v=1.4.6';
+import * as snapshotStorage from './storage.js?v=1.4.7';
+import {establishRiskObservability} from './ambientRiskObservability.js?v=1.4.7';
+import {captureNarrationSource,narrateIncidentWithLLM,notifyPCEventPopup} from './ambientRiskNarrative.js?v=1.4.7';
 // Host boundary only. Pure evaluator receives narrow projections; native queue
 // owns persistence and guards. No transcript/provider reads or independent save.
-import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.4.6';
-import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.6';
-import {getChatData,setChatData,readStoredAmbientRisk,mutateStoredAmbientRisk,readStoredCharacterLibrary,readStoredRiskCommunities} from './storage.js?v=1.4.6';
-import {projectRiskCharacters,listCharacterProfiles} from './characterLibrary.js?v=1.4.6';
-import {createControls,normalizeControls,normalizeState} from './ambientRiskSchema.js?v=1.4.6';
-import {applyIncidentDecision,effectiveRiskControls} from './ambientRiskActions.js?v=1.4.6';
-import {decideThreat,resolveThreats} from './ambientRiskThreats.js?v=1.4.6';
-import {elapsed,prepareRiskAdvance,reconfigureRisk,suppressState} from './ambientRiskTimeline.js?v=1.4.6';
+import {captureChatScope,isChatScopeActive} from '../utils.js?v=1.4.7';
+import {getActiveStoryOperation,getStoryOperationEpoch} from '../lib/storyOperationLock.js?v=1.4.7';
+import {getChatData,setChatData,readStoredAmbientRisk,mutateStoredAmbientRisk,readStoredCharacterLibrary,readStoredRiskCommunities} from './storage.js?v=1.4.7';
+import {projectRiskCharacters,listCharacterProfiles} from './characterLibrary.js?v=1.4.7';
+import {createControls,normalizeControls,normalizeState} from './ambientRiskSchema.js?v=1.4.7';
+import {applyIncidentDecision,effectiveRiskControls} from './ambientRiskActions.js?v=1.4.7';
+import {decideThreat,resolveThreats} from './ambientRiskThreats.js?v=1.4.7';
+import {elapsed,prepareRiskAdvance,reconfigureRisk,suppressState} from './ambientRiskTimeline.js?v=1.4.7';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const pending=s=>Object.values(s).some(x=>x?.pendingDayAdvance||x?.pendingTimeSkip);
 // Same active-ID resolution as getSettingContextProfiles, without importing
@@ -155,7 +155,7 @@ export async function commitAmbientRiskBoundary(chatId,key,mode,{rollback=false}
     const enriched=new Map();
     let source=null;
     if(risk.controls.llmNarrationEnabled&&valid())try{
-        const [{getSettingContext,getSettingContextProfiles},{getConnectionProfile},{getProfileById,generateWithProfileDetailed}]=await Promise.all([import('./worldState.js?v=1.4.6'),import('../settings.js?v=1.4.6'),import('../llm/connections.js?v=1.4.6')]);
+        const [{getSettingContext,getSettingContextProfiles},{getConnectionProfile},{getProfileById,generateWithProfileDetailed}]=await Promise.all([import('./worldState.js?v=1.4.7'),import('../settings.js?v=1.4.7'),import('../llm/connections.js?v=1.4.7')]);
         if(valid()){
             const readSource=()=>{
                 const activeProfileId=getSettingContextProfiles(chatId).activeProfileId;

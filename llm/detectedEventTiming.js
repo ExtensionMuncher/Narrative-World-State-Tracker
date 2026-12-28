@@ -2,11 +2,11 @@
 // coordinates are authoritative. All offsets use NWST's configured calendar.
 import {addDaysToDate, daysBetweenCalendarDates, dayOfYearFor, monthLengthsFor,
     monthNamesFor, parseCurrentCalendarDate, weekdayIndexFromDisplay,
-    parseUserDate, configuredDateFormatDMY, resolveCalendarDateElapsedWindow} from '../lib/calendarMath.js?v=1.4.6';
+    parseUserDate, configuredDateFormatDMY, resolveCalendarDateElapsedWindow} from '../lib/calendarMath.js?v=1.4.7';
 
-import {findDetectedEvidenceContexts,normalizeEvidence} from './detectedEvidenceContext.js?v=1.4.6';
-import {semanticAuthority} from './detectedSemanticAuthority.js?v=1.4.6';
-import {isForwardDetectedEvent,detectedEventActor} from './detectedEventValidation.js?v=1.4.6';
+import {findDetectedEvidenceContexts,normalizeEvidence} from './detectedEvidenceContext.js?v=1.4.7';
+import {semanticAuthority} from './detectedSemanticAuthority.js?v=1.4.7';
+import {isForwardDetectedEvent,detectedEventActor} from './detectedEventValidation.js?v=1.4.7';
 const norm=normalizeEvidence;
 const escape = s => String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const words = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty'];

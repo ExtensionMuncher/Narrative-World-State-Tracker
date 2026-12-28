@@ -1,7 +1,7 @@
-import {isNaturalHazardOwnedText} from '../data/hazardOwnership.js?v=1.4.6';
+import {isNaturalHazardOwnedText} from '../data/hazardOwnership.js?v=1.4.7';
 // Pure bounded profile contract. Model text is data, never executable prose.
 // The complete-fence rule matches NWST's strict rumor response contract.
-import {CATEGORY_TYPES,SEVERITIES,THREAT_KINDS,THREAT_LIFECYCLES,THREAT_TEMPLATE_LIMIT,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,normalizeControls,narrativeFields,generatedEventNames,generatedEventName} from '../data/ambientRiskSchema.js?v=1.4.6';
+import {CATEGORY_TYPES,SEVERITIES,THREAT_KINDS,THREAT_LIFECYCLES,THREAT_TEMPLATE_LIMIT,LIMITS,GENERATED_PROFILE_LIMITS,makeCategory,normalizeCategory,normalizeControls,narrativeFields,generatedEventNames,generatedEventName} from '../data/ambientRiskSchema.js?v=1.4.7';
 const fail=reason=>{throw Object.assign(Error('Invalid ART profile: '+reason),{code:'NWST_ART_PROFILE_INVALID',reason});};
 const ok=(condition,reason)=>{if(!condition)fail(reason);};
 const own=(v,k)=>Object.hasOwn(v,k);

@@ -1,4 +1,4 @@
-import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.6';
+import {isNaturalHazardOwnedText} from './hazardOwnership.js?v=1.4.7';
 // Built-in fictional event variants. These are thematic names and optional
 // circumstances, never outcomes, targets, new categories or permission rules.
 // A stable variant key is persisted on the incident so later preset changes

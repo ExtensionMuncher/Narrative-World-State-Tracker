@@ -12,11 +12,11 @@
 // triggerAnchors where missing; never overwrites anchors a user already set.
 // =============================================================================
 
-import { getChatId, nwstToast } from '../utils.js?v=1.4.6';
-import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.6';
-import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.6';
-import { getAllSecrets, updateSecret } from '../data/notebook.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
+import { getChatId, nwstToast } from '../utils.js?v=1.4.7';
+import { resolveProfile, generateWithProfile } from './connections.js?v=1.4.7';
+import { LLM_TOKEN_BUDGETS } from './tokenBudgets.js?v=1.4.7';
+import { getAllSecrets, updateSecret } from '../data/notebook.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
 
 const ANCHOR_SYSTEM_PROMPT = `You assign trigger anchors to a roleplay secret. Trigger anchors are 3-7 distinctive words or short phrases that, if they appear in scene prose, signal the scene is genuinely about THIS secret.
 

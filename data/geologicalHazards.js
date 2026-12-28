@@ -1,7 +1,7 @@
 // CP07 fictional deterministic geology. No forecast, real-world hazard
 // prediction, clock, conversation, model, ART, or V1 weather RNG access.
-import {cascadeBlocks} from './hazardCascades.js?v=1.4.6';
-import { NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom } from './naturalHazards.js?v=1.4.6';
+import {cascadeBlocks} from './hazardCascades.js?v=1.4.7';
+import { NATURAL_HAZARD_DEFS,isValidAssessment,naturalHazardRandom } from './naturalHazards.js?v=1.4.7';
 export const GEOLOGICAL_REVISION=1;
 export const GEOLOGICAL_OPPORTUNITY_LIMIT=384;
 export const GEOLOGICAL_HISTORY_LIMIT=90;

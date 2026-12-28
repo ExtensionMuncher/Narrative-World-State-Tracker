@@ -1,8 +1,8 @@
-import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.6';
+import {hazardOwnedRiskRecord} from './hazardOwnership.js?v=1.4.7';
 // CP1 pure contracts. No runtime, chat, provider or persistence dependencies.
-import { CHARACTER_LIMITS, SUSCEPTIBILITY, nameKey } from './characterLibrarySchema.js?v=1.4.6';
-import { occurrenceKey, idOrder, RNG_VERSION } from './ambientRiskRandom.js?v=1.4.6';
-import { genrePool, presetEvent, isPresetName, matchesPreset, isGeneratedPreset, PRESET_TYPES, GENERATED_PRESET_LIMIT } from './ambientRiskPresets.js?v=1.4.6';
+import { CHARACTER_LIMITS, SUSCEPTIBILITY, nameKey } from './characterLibrarySchema.js?v=1.4.7';
+import { occurrenceKey, idOrder, RNG_VERSION } from './ambientRiskRandom.js?v=1.4.7';
+import { genrePool, presetEvent, isPresetName, matchesPreset, isGeneratedPreset, PRESET_TYPES, GENERATED_PRESET_LIMIT } from './ambientRiskPresets.js?v=1.4.7';
 export const ART_VERSION = 1;
 // Character Library keeps manual and scanner statuses per retained identity,
 // including redirected owners. A merged profile may therefore legitimately

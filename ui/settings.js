@@ -26,32 +26,32 @@ import {
     getScoringWeights, setScoringWeight, setSecretsConfigValue,
     getHiddenIntentionsConfig, setHiddenIntentionsConfigValue,
     exportAll, importAll
-} from '../settings.js?v=1.4.6';
+} from '../settings.js?v=1.4.7';
 
-import { getSettingContext, saveSettingContext, getSettingContextProfiles, saveSettingContextProfiles, createSettingContextProfile, setActiveSettingContextProfile, deleteSettingContextProfile, getWorldState, saveWorldState, getSeasonConfig, saveSeasonConfig, getCalendarConfig, saveCalendarConfig, getCurrentDay, updateCurrentDay, getStartDate, saveStartDate, getEraPin, saveEraPin } from '../data/worldState.js?v=1.4.6';
-import { enabledMoonSlots } from '../lib/moonIdentity.js?v=1.4.6';
-import { getMoonConfig, saveMoonConfig, updateMoonConfig, getMoonPhenomenonOverrides, saveMoonPhenomenonOverrides, MOON_OVERRIDE_PHENOMENA } from '../data/moons.js?v=1.4.6';
-import { parseUserDate, parseDisplayDate, parseCurrentCalendarDate, daysBetweenCalendarDates, computeDeterministicDate, advanceCurrentCalendarDate, extractYearFromText, dateFromDayCount, dayOfYearFor, monthLengthsFor, gregorianWeekdayIndex, ordinalSuffix, formatYear, monthNamesFor, yearLengthFor, calendarMonthLayoutFor, calendarDateForBaseMonthDay, calendarMonthInfoForDate, isLunisolarCalendar } from '../lib/calendarMath.js?v=1.4.6';
-import { SPECIAL_DAY_CATEGORIES } from '../data/specialDays.js?v=1.4.6';
+import { getSettingContext, saveSettingContext, getSettingContextProfiles, saveSettingContextProfiles, createSettingContextProfile, setActiveSettingContextProfile, deleteSettingContextProfile, getWorldState, saveWorldState, getSeasonConfig, saveSeasonConfig, getCalendarConfig, saveCalendarConfig, getCurrentDay, updateCurrentDay, getStartDate, saveStartDate, getEraPin, saveEraPin } from '../data/worldState.js?v=1.4.7';
+import { enabledMoonSlots } from '../lib/moonIdentity.js?v=1.4.7';
+import { getMoonConfig, saveMoonConfig, updateMoonConfig, getMoonPhenomenonOverrides, saveMoonPhenomenonOverrides, MOON_OVERRIDE_PHENOMENA } from '../data/moons.js?v=1.4.7';
+import { parseUserDate, parseDisplayDate, parseCurrentCalendarDate, daysBetweenCalendarDates, computeDeterministicDate, advanceCurrentCalendarDate, extractYearFromText, dateFromDayCount, dayOfYearFor, monthLengthsFor, gregorianWeekdayIndex, ordinalSuffix, formatYear, monthNamesFor, yearLengthFor, calendarMonthLayoutFor, calendarDateForBaseMonthDay, calendarMonthInfoForDate, isLunisolarCalendar } from '../lib/calendarMath.js?v=1.4.7';
+import { SPECIAL_DAY_CATEGORIES } from '../data/specialDays.js?v=1.4.7';
 import {
     NAGER_HOLIDAY_TYPES,
     ensureNagerHolidayCacheForCurrentWindow,
     getNagerSubdivisionOptions,
     getNagerCacheStatus,
     isNagerDateAvailable
-} from '../data/nagerDate.js?v=1.4.6';
-import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js?v=1.4.6';
+} from '../data/nagerDate.js?v=1.4.7';
+import { getChatId, nwstToast, getSetting, setSetting, updateStatusLabel, updatePauseButton } from '../index.js?v=1.4.7';
 import { download } from '../../../../utils.js';
-import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData, captureWeatherWriteGuard, captureContextSnapshotView } from '../data/storage.js?v=1.4.6';
-import { runBatchScan } from '../llm/batchScan.js?v=1.4.6';
-import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js?v=1.4.6';
-import { rebaseElapsedStoryDays, preflightElapsedStoryRebase } from '../data/timeMigration.js?v=1.4.6';
-import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile } from '../data/severeWeather.js?v=1.4.6';
-import { weatherSettingsMarkup, renderWeatherProfileUI, wireWeatherSettings } from './weatherSettings.js?v=1.4.6';
-import { getContextSnapshots, getContextSnapshot, restoreContextUndoWeather, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js?v=1.4.6';
-import { refreshNarrationNoThink } from './ambientRiskConnection.js?v=1.4.6';
-import { dlog } from '../lib/debug.js?v=1.4.6';
-import { startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.6';
+import { deleteAllChatData, DEFAULT_SEASON_CONFIG, DEFAULT_CALENDAR_CONFIG, getChatData, setChatData, captureWeatherWriteGuard, captureContextSnapshotView } from '../data/storage.js?v=1.4.7';
+import { runBatchScan } from '../llm/batchScan.js?v=1.4.7';
+import { getSecretsMeta, setSecretsMeta } from '../data/secretsMeta.js?v=1.4.7';
+import { rebaseElapsedStoryDays, preflightElapsedStoryRebase } from '../data/timeMigration.js?v=1.4.7';
+import { getWeatherProfilesState, saveWeatherProfilesState, getActiveWeatherProfile } from '../data/severeWeather.js?v=1.4.7';
+import { weatherSettingsMarkup, renderWeatherProfileUI, wireWeatherSettings } from './weatherSettings.js?v=1.4.7';
+import { getContextSnapshots, getContextSnapshot, restoreContextUndoWeather, saveContextSnapshot, deleteContextSnapshot, clearContextSnapshots } from '../data/contextSnapshots.js?v=1.4.7';
+import { refreshNarrationNoThink } from './ambientRiskConnection.js?v=1.4.7';
+import { dlog } from '../lib/debug.js?v=1.4.7';
+import { startLongOperationToast, captureChatScope, isChatScopeActive } from '../utils.js?v=1.4.7';
 
 // ── Build the Settings tab HTML ───────────────────────────────────────────
 
@@ -277,7 +277,7 @@ export function buildSettingsTab() {
                     <div class="nwst-setting-row" style="margin-bottom:10px">
                         <div>
                             <div class="nwst-setting-label">Enable moon phenomena</div>
-                            <div class="nwst-setting-sub">Calendar-detected blue moons, eclipse subtypes, orbital appearances, and rare atmospheric moon optics</div>
+                            <div class="nwst-setting-sub">Show automatic and manual moon phenomena. Turning this off keeps saved overrides for later.</div>
                         </div>
                         <label class="nwst-toggle">
                             <input type="checkbox" id="nwst-setting-enableMoonPhenomena" checked>
@@ -1620,7 +1620,7 @@ async function commitSpecialDay(entry) {
     if (idx >= 0) config.specialDays[idx] = entry; else config.specialDays.push(entry);
     await saveCalendarConfig(chatId, config);
     try {
-        const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.6');
+        const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.7');
         const created = await materializeSpecialDays(chatId);
         if (created > 0) {
             nwstToast(`Special day saved — ${created} event(s) surfaced in the Events tab.`, 'success');
@@ -1843,7 +1843,7 @@ async function renderAliasList() {
     const container = document.getElementById('nwst-alias-list');
     if (!container) return;
     try {
-        const aliasModule = await import('../data/aliasRegistry.js?v=1.4.6');
+        const aliasModule = await import('../data/aliasRegistry.js?v=1.4.7');
         const chatId = getChatId();
         const groups = aliasModule.getManualAliases(chatId);
         const blacklistedGroups = aliasModule.getAutoAliasBlacklist(chatId);
@@ -2339,8 +2339,8 @@ async function collectAndSaveMoonOverrides() {
 
 async function refreshMoonStripsAfterConfigChange() {
     try {
-        const { regenerateMoonPhasesOnly } = await import('../llm/dayAdvancement.js?v=1.4.6');
-        await regenerateMoonPhasesOnly();
+        const { regenerateMoonPhasesOnly } = await import('../llm/dayAdvancement.js?v=1.4.7');
+        await regenerateMoonPhasesOnly({preserveAnchor: true});
         if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home');
     } catch (e) {
         console.warn('[NWST Settings UI] Moon strip refresh failed:', e);
@@ -2548,7 +2548,7 @@ async function capturePreSettingRefreshSnapshot(options = {}) {
         payload.conditionsSnapshot = cloneForContextSnapshot(ws?.conditions || {});
     }
     if (replaceWorldEvents) {
-        const eventsModule = await import('../data/events.js?v=1.4.6');
+        const eventsModule = await import('../data/events.js?v=1.4.7');
         if (!isActiveSettingsChat(chatId)) return null;
         payload.eventsSnapshot = cloneForContextSnapshot(eventsModule.getAllEvents(chatId) || []);
         payload.pendingEventsSnapshot = cloneForContextSnapshot(getChatData(chatId, 'pendingEvents') || []);
@@ -2598,7 +2598,7 @@ async function restoreContextProfileSnapshot(snapshotId) {
     try {
         // Build the entire restoration first and commit it once. Sequential
         // saves could leave half-restored state when any later write failed.
-        const { setAllChatData } = await import('../data/storage.js?v=1.4.6');
+        const { setAllChatData } = await import('../data/storage.js?v=1.4.7');
         const snapshotBaseline=JSON.stringify(snapshot);
         const valid=()=>isChatScopeActive(scope)&&captureContextSnapshotView(chatId).rows.filter(s=>s?.id===snapshotId).length===1&&JSON.stringify(getContextSnapshot(chatId,snapshotId))===snapshotBaseline;
         if(!valid())throw Error('Context snapshot changed while confirmation was open.');
@@ -2719,8 +2719,8 @@ async function refreshSettingDependentState(options = {}) {
         // setting-change synthesis intentionally ignores old World Conditions
         // and old events so stale location data cannot bleed into the new scene.
         if (refreshEnvironment) {
-            const { regenerateForecastOnly } = await import('../llm/dayAdvancement.js?v=1.4.6');
-            const { synthesizeCurrentDay } = await import('../llm/currentDaySynth.js?v=1.4.6');
+            const { regenerateForecastOnly } = await import('../llm/dayAdvancement.js?v=1.4.7');
+            const { synthesizeCurrentDay } = await import('../llm/currentDaySynth.js?v=1.4.7');
             if (!isActiveSettingsChat(chatId)) return false;
             const forecastOk = await regenerateForecastOnly();
             if (!forecastOk || !isActiveSettingsChat(chatId)) return false;
@@ -2729,14 +2729,14 @@ async function refreshSettingDependentState(options = {}) {
         }
 
         if (refreshConditions) {
-            const { regenerateAllWorldConditionsForSettingChange } = await import('./worldState.js?v=1.4.6');
+            const { regenerateAllWorldConditionsForSettingChange } = await import('./worldState.js?v=1.4.7');
             if (!isActiveSettingsChat(chatId)) return false;
             const conditionsOk = await regenerateAllWorldConditionsForSettingChange(chatId);
             if (!conditionsOk || !isActiveSettingsChat(chatId)) return false;
         }
 
         if (replaceWorldEvents) {
-            const eventsModule = await import('../data/events.js?v=1.4.6');
+            const eventsModule = await import('../data/events.js?v=1.4.7');
             if (!isActiveSettingsChat(chatId)) return false;
             const allEvents = eventsModule.getAllEvents(chatId) || [];
             const keptEvents = allEvents.filter(event => {
@@ -2758,7 +2758,7 @@ async function refreshSettingDependentState(options = {}) {
                 await setChatData(chatId, 'pendingEvents', keptPending);
             }
 
-            const { regenerateAllWorldEvents } = await import('../llm/eventGen.js?v=1.4.6');
+            const { regenerateAllWorldEvents } = await import('../llm/eventGen.js?v=1.4.7');
             let proposed = 0;
             try {
                 proposed = await regenerateAllWorldEvents({ settingRefresh: true });
@@ -2911,7 +2911,7 @@ function wireSettingsEvents() {
     wireCheckbox('nwst-hi-enabled', (checked) => setHiddenIntentionsConfigValue('enabled', checked));
     wireCheckbox('nwst-hi-day-advance', (checked) => setHiddenIntentionsConfigValue('dayAdvancement', checked));
     wireCheckbox('nwst-hi-review-new', (checked) => setHiddenIntentionsConfigValue('reviewNewIntentions', checked));
-    wireCheckbox('nwst-hi-inject-plans', (checked) => { setHiddenIntentionsConfigValue('injectPlans', checked); import('../inject/promptInjector.js?v=1.4.6').then(m => m.updateInjection()).catch(()=>{}); });
+    wireCheckbox('nwst-hi-inject-plans', (checked) => { setHiddenIntentionsConfigValue('injectPlans', checked); import('../inject/promptInjector.js?v=1.4.7').then(m => m.updateInjection()).catch(()=>{}); });
     wireInput('nwst-hi-cadence', (val) => setHiddenIntentionsConfigValue('cadence', Math.max(5, parseInt(val, 10) || 30)));
     wireInput('nwst-hi-minimum', (val) => setHiddenIntentionsConfigValue('minimumMessages', Math.max(1, parseInt(val, 10) || 20)));
     wireInput('nwst-hi-cooldown', (val) => setHiddenIntentionsConfigValue('cooldownMessages', Math.max(0, parseInt(val, 10) || 0)));
@@ -2919,14 +2919,14 @@ function wireSettingsEvents() {
     wireInput('nwst-hi-max-actors', (val) => setHiddenIntentionsConfigValue('maxActorsPerScan', Math.max(1, Math.min(10, parseInt(val, 10) || 4))));
     wireInput('nwst-hi-max-active', (val) => setHiddenIntentionsConfigValue('maxActivePerActor', Math.max(1, Math.min(5, parseInt(val, 10) || 5))));
     wireInput('nwst-hi-max-contingencies', (val) => setHiddenIntentionsConfigValue('maxContingenciesPerActor', Math.max(0, Math.min(4, parseInt(val, 10) || 0))));
-    wireInput('nwst-hi-max-injected', (val) => { setHiddenIntentionsConfigValue('maxInjectedPlans', Math.max(1, Math.min(5, parseInt(val, 10) || 3))); import('../inject/promptInjector.js?v=1.4.6').then(m => m.updateInjection()).catch(()=>{}); });
+    wireInput('nwst-hi-max-injected', (val) => { setHiddenIntentionsConfigValue('maxInjectedPlans', Math.max(1, Math.min(5, parseInt(val, 10) || 3))); import('../inject/promptInjector.js?v=1.4.7').then(m => m.updateInjection()).catch(()=>{}); });
     wireSelect('nwst-hi-auto-confidence', (val) => setHiddenIntentionsConfigValue('autoAddConfidence', ['low','medium','high'].includes(val) ? val : 'medium'));
 
     const hiGenerateNow = document.getElementById('nwst-hi-generate-now');
     if (hiGenerateNow) hiGenerateNow.addEventListener('click', async () => {
         hiGenerateNow.disabled = true; const original = hiGenerateNow.textContent; hiGenerateNow.textContent = '⏳ Generating...';
         try {
-            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+            const { runHiddenIntentionsGenerate } = await import('../llm/hiddenIntentions.js?v=1.4.7');
             await runHiddenIntentionsGenerate({ trigger: 'manual_generate', expectedChatId: getChatId(), force: true });
         } finally {
             hiGenerateNow.disabled = false; hiGenerateNow.textContent = original;
@@ -2936,7 +2936,7 @@ function wireSettingsEvents() {
     if (hiReconcileNow) hiReconcileNow.addEventListener('click', async () => {
         hiReconcileNow.disabled = true; const original = hiReconcileNow.textContent; hiReconcileNow.textContent = '⏳ Reconciling...';
         try {
-            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+            const { runHiddenIntentionsReconcile } = await import('../llm/hiddenIntentions.js?v=1.4.7');
             await runHiddenIntentionsReconcile({ trigger: 'manual_reconcile', expectedChatId: getChatId(), force: true });
         } finally {
             hiReconcileNow.disabled = false; hiReconcileNow.textContent = original;
@@ -2944,7 +2944,7 @@ function wireSettingsEvents() {
     });
     const hiReport = document.getElementById('nwst-hi-debug-report');
     if (hiReport) hiReport.addEventListener('click', async () => {
-        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+        const { getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.7');
         const ctx = SillyTavern.getContext();
         await ctx.callGenericPopup(`<pre style="white-space:pre-wrap;text-align:left">${escapeHtmlLocal(getHiddenIntentionsDebugReport(getChatId()))}</pre>`, ctx.POPUP_TYPE.TEXT, '', { okButton: 'Close', cancelButton: false, wide: true });
     });
@@ -3223,7 +3223,7 @@ function wireSettingsEvents() {
                 return;
             }
             const variants = variantsRaw ? variantsRaw.split(',').map(v => v.trim()).filter(Boolean) : [];
-            const { addManualAlias } = await import('../data/aliasRegistry.js?v=1.4.6');
+            const { addManualAlias } = await import('../data/aliasRegistry.js?v=1.4.7');
             await addManualAlias(getChatId(), canonical, variants);
             if (canonicalInput) canonicalInput.value = '';
             if (variantsInput) variantsInput.value = '';
@@ -3549,7 +3549,7 @@ function wireSettingsEvents() {
             const seasonalDate = tracking ? currentDateForRebase : parsed;
             const seasonalDayCount = dayOfYearFor(seasonalDate, cfg);
             const activeSeasonConfig = getSeasonConfig(chatId);
-            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.6');
+            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.7');
             const computedSeason = computeSeason(seasonalDayCount, activeSeasonConfig);
             const seasonalUpdate = { dayCount: seasonalDayCount, dayCountAutoSet: true };
             if (computedSeason) seasonalUpdate.season = computedSeason;
@@ -3797,7 +3797,7 @@ function wireSettingsEvents() {
             // Surface last-minute special days immediately (in-month / near-term
             // occurrences materialize now rather than waiting for a day advance).
             try {
-                const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.6');
+                const { materializeSpecialDays } = await import('../data/specialDays.js?v=1.4.7');
                 const created = await materializeSpecialDays(chatId);
                 if (created > 0) {
                     nwstToast(`Calendar saved — ${created} special day event(s) surfaced in the Events tab.`, 'success');
@@ -3881,12 +3881,12 @@ function wireSettingsEvents() {
         const record=getChatData(chatId,'initializationRecovery');
         if(!record){nwstToast('No interrupted initialization.','info');return;}
         if(record.status==='complete'){
-            const {retryDeferredInitialization}=await import('../llm/batchScan.js?v=1.4.6');
+            const {retryDeferredInitialization}=await import('../llm/batchScan.js?v=1.4.7');
             await retryDeferredInitialization();return;
         }
         if(record.mode==='batch')await runBatchScan();
         else if(record.mode==='initial'){
-            const {resumeInitialScan}=await import('../llm/scanner.js?v=1.4.6');
+            const {resumeInitialScan}=await import('../llm/scanner.js?v=1.4.7');
             await resumeInitialScan();
         }else nwstToast('Initialization recovery record is invalid. Export a backup and review before resetting.','warning');
     });
@@ -3895,7 +3895,7 @@ function wireSettingsEvents() {
         const record=getChatData(getChatId(),'initializationRecovery');
         if(!record||record.status==='complete'){nwstToast('No interrupted checkpoint to discard.','info');return;}
         if(!window.confirm('Discard the interrupted initialization checkpoint? All saved world records will be retained. A new automatic warmup will start from the current message.'))return;
-        const {abandonInitializationCheckpoint}=await import('../llm/scanner.js?v=1.4.6');
+        const {abandonInitializationCheckpoint}=await import('../llm/scanner.js?v=1.4.7');
         if(!await abandonInitializationCheckpoint())nwstToast('Checkpoint could not be discarded. Reopen the chat if a save is uncertain.','warning');
     });
 
@@ -3904,17 +3904,17 @@ function wireSettingsEvents() {
         // Import can restore data produced by several older NWST schemas. Run
         // the same repair chain used on startup/chat change immediately, so the
         // imported chat is safe to use without requiring a reload.
-        const { ensureMoonConfigMigrated } = await import('../data/moons.js?v=1.4.6');
+        const { ensureMoonConfigMigrated } = await import('../data/moons.js?v=1.4.7');
         await ensureMoonConfigMigrated(chatId);
-        const { migrateEventData, cleanupPromotedConcludedEvents, reconcileEventTiers } = await import('../data/events.js?v=1.4.6');
+        const { migrateEventData, cleanupPromotedConcludedEvents, reconcileEventTiers } = await import('../data/events.js?v=1.4.7');
         await migrateEventData(chatId);
         await cleanupPromotedConcludedEvents(chatId);
-        const { migrateTemporalState } = await import('../data/timeMigration.js?v=1.4.6');
+        const { migrateTemporalState } = await import('../data/timeMigration.js?v=1.4.7');
         await migrateTemporalState(chatId);
         await reconcileEventTiers(chatId);
-        const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js?v=1.4.6');
+        const { repairSecretKnowledgeIntegrity } = await import('../data/notebook.js?v=1.4.7');
         await repairSecretKnowledgeIntegrity(chatId);
-        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+        const { purgeUserCharacterIntentions } = await import('../llm/hiddenIntentions.js?v=1.4.7');
         await purgeUserCharacterIntentions(chatId);
     };
 
@@ -3922,7 +3922,7 @@ function wireSettingsEvents() {
         // Global settings are live runtime controls, not just serialized data.
         // Rebind the scanner from the imported per-chat checkpoint and make the
         // header/prompt injection reflect imported enabled/pause settings now.
-        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.4.6');
+        const { stopScanner, startScanner, freezeScannerCadence, resumeScannerCadence } = await import('../llm/scanner.js?v=1.4.7');
         stopScanner();
         if (getSetting('enabled')) {
             if (getSetting('scanPaused')) {
@@ -3937,7 +3937,7 @@ function wireSettingsEvents() {
         updateStatusLabel();
         updatePauseButton();
         try {
-            const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.6');
+            const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.7');
             updateInjection();
         } catch (e) {
             console.warn('[NWST Settings UI] Prompt refresh after import failed (non-fatal):', e);
@@ -4021,7 +4021,7 @@ function wireSettingsEvents() {
                 // the current chat re-enter warmup from a clean boundary instead of
                 // continuing an in-memory cadence from the data that was just erased.
                 try {
-                    scannerModule = await import('../llm/scanner.js?v=1.4.6');
+                    scannerModule = await import('../llm/scanner.js?v=1.4.7');
                     if (!isChatScopeActive(resetScope)) return;
                     scannerWasRunning = scannerModule.isScannerRunning();
                     scannerModule.stopScanner();
@@ -4184,7 +4184,7 @@ function wireSettingsEvents() {
                 stillRunningMessage: 'Hidden Intentions debug backfill is still running. The LLM is still working; the backfill is just taking a while.',
             });
             try {
-                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+                const { runHiddenIntentionsBackfill, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.7');
                 await runHiddenIntentionsBackfill({ expectedChatId: chatId, force: true });
                 dlog(`[NWST HiddenIntentions Debug Backfill]
 ${getHiddenIntentionsDebugReport(chatId)}`);
@@ -4208,7 +4208,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             try {
-                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+                const { requestHiddenIntentionsBackfillPause } = await import('../llm/hiddenIntentions.js?v=1.4.7');
                 const requested = await requestHiddenIntentionsBackfillPause(chatId);
                 if (!requested) nwstToast('No Hidden Intentions backfill is currently running.', 'info');
             } catch (e) {
@@ -4224,7 +4224,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js?v=1.4.6');
+            const { getHiddenIntentionsState, repairHiddenIntentions } = await import('../data/hiddenIntentions.js?v=1.4.7');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before repairing its stored state.', 'warning');
@@ -4254,7 +4254,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             event.preventDefault(); event.stopPropagation();
             const chatId = getChatId();
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
-            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js?v=1.4.6');
+            const { getHiddenIntentionsState, getHiddenIntentionsRepairBackup, restoreHiddenIntentionsRepairBackup } = await import('../data/hiddenIntentions.js?v=1.4.7');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('Pause or finish the active Hidden Intentions operation before restoring a repair backup.', 'warning');
@@ -4286,7 +4286,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const {
                 getHiddenIntentions, getHiddenIntentionsState,
                 clearHiddenIntentions
-            } = await import('../data/hiddenIntentions.js?v=1.4.6');
+            } = await import('../data/hiddenIntentions.js?v=1.4.7');
             const state = getHiddenIntentionsState(chatId);
             if (state.scanInProgress || state.backfillInProgress) {
                 nwstToast('A Hidden Intentions operation is still running. Let it finish or pause before clearing so a late result cannot restore deleted records.', 'warning');
@@ -4338,7 +4338,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             const original = debugRefreshIntentions.textContent;
             debugRefreshIntentions.textContent = '⏳ Rebuilding injection...';
             try {
-                const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.6');
+                const { updateInjection } = await import('../inject/promptInjector.js?v=1.4.7');
                 updateInjection();
                 nwstToast('Hidden Intentions prompt injection rebuilt from the current ledger. No Hidden Intention records were changed and no API call was used.', 'success');
                 dlog('[NWST HiddenIntentions] Manual prompt-injection refresh completed with zero ledger mutation.');
@@ -4366,7 +4366,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
                 stillRunningMessage: 'Hidden Intentions debug reconciliation is still running. The LLM is still working; the reconciliation is just taking a while.',
             });
             try {
-                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.6');
+                const { markHiddenIntentionsDirty, runHiddenIntentionsReconcile, getHiddenIntentionsDebugReport } = await import('../llm/hiddenIntentions.js?v=1.4.7');
                 await markHiddenIntentionsDirty(chatId, [], 'Manual Debug reconciliation requested.', { worldDirty: true });
                 const result = await runHiddenIntentionsReconcile({ trigger: 'debug_reconcile', expectedChatId: chatId, force: true, broad: true });
                 if (result?.ran) {
@@ -4396,7 +4396,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             if (!chatId) { nwstToast('No active chat.', 'error'); return; }
             debugReconcileEventTiers.disabled = true;
             try {
-                const { reconcileEventTiers } = await import('../data/events.js?v=1.4.6');
+                const { reconcileEventTiers } = await import('../data/events.js?v=1.4.7');
                 const result = await reconcileEventTiers(chatId);
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'events');
                 const detail = `${result.retiered} moved, ${result.missed} marked missed${result.reordered ? ', chronological order repaired' : ''}`;
@@ -4415,7 +4415,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
     storageSizesBtn?.addEventListener('click',async()=>{
         const output=document.getElementById('nwst-debug-storage-result'),scope=captureChatScope();storageSizesBtn.disabled=true;
         try{
-            const {getStorageDiagnostics}=await import('../data/storage.js?v=1.4.6');
+            const {getStorageDiagnostics}=await import('../data/storage.js?v=1.4.7');
             if(!isChatScopeActive(scope))return;
             const result=getStorageDiagnostics(scope.chatId,{logical:document.getElementById('nwst-debug-storage-logical')?.checked===true});
             if(output&&isChatScopeActive(scope))output.textContent=JSON.stringify(result,null,2);
@@ -4446,7 +4446,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanSecrets.textContent = '⏳ Scanning...';
             debugScanSecrets.disabled = true;
             try {
-                const { scanForSecrets } = await import('../llm/secretScan.js?v=1.4.6');
+                const { scanForSecrets } = await import('../llm/secretScan.js?v=1.4.7');
                 const chatId = getChatId();
                 const count = await scanForSecrets(chatId);
                 nwstToast(`Secrets scan complete — ${count} new secret(s) found.`, 'success');
@@ -4466,7 +4466,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanCommunities.textContent = '⏳ Scanning...';
             debugScanCommunities.disabled = true;
             try {
-                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.4.6');
+                const { synthesizeCommunities } = await import('../llm/scanner.js?v=1.4.7');
                 const chatId = getChatId();
                 const ctx = SillyTavern.getContext();
                 const messages = (ctx.chat || []).filter(m => !(m.is_system && m.extra?.hidden) && m.extra?.display !== 'none');
@@ -4488,7 +4488,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugScanWorldState.textContent = '⏳ Scanning...';
             debugScanWorldState.disabled = true;
             try {
-                const { runScan } = await import('../llm/scanner.js?v=1.4.6');
+                const { runScan } = await import('../llm/scanner.js?v=1.4.7');
                 if(await runScan()!==true){nwstToast('World state scan did not complete. Review the scanner status.','warning');return;}
                 nwstToast('World state scan complete.', 'success');
                 if (typeof window?.nwstRefreshTabs === 'function') window.nwstRefreshTabs('home', 'world', 'notebook');
@@ -4506,7 +4506,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
     if (debugSecretsReport) {
         debugSecretsReport.addEventListener('click', async () => {
             try {
-                const { buildSecretsDebugReport } = await import('../llm/secretsDebug.js?v=1.4.6');
+                const { buildSecretsDebugReport } = await import('../llm/secretsDebug.js?v=1.4.7');
                 const report = buildSecretsDebugReport(getChatId());
                 const { callGenericPopup, POPUP_TYPE } = SillyTavern.getContext();
                 await callGenericPopup(
@@ -4526,7 +4526,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugRunSidecar.textContent = '⏳ Analyzing...';
             debugRunSidecar.disabled = true;
             try {
-                const { runSecretsSidecar } = await import('../llm/secretsSidecar.js?v=1.4.6');
+                const { runSecretsSidecar } = await import('../llm/secretsSidecar.js?v=1.4.7');
                 const result = await runSecretsSidecar();
                 if (result) {
                     nwstToast('Sidecar analysis complete. View the scoring report to see results.', 'success');
@@ -4549,7 +4549,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugConsistencyScan.textContent = '⏳ Scanning...';
             debugConsistencyScan.disabled = true;
             try {
-                const { runVisibleConsistencyScan } = await import('../llm/narrativeConsistency.js?v=1.4.6');
+                const { runVisibleConsistencyScan } = await import('../llm/narrativeConsistency.js?v=1.4.7');
                 await runVisibleConsistencyScan();
             } catch (err) {
                 nwstToast(`Consistency scan failed: ${err.message}`, 'error');
@@ -4567,7 +4567,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugBackfillAnchors.textContent = '⏳ Generating...';
             debugBackfillAnchors.disabled = true;
             try {
-                const { backfillSecretAnchors } = await import('../llm/secretsAnchorBackfill.js?v=1.4.6');
+                const { backfillSecretAnchors } = await import('../llm/secretsAnchorBackfill.js?v=1.4.7');
                 const r = await backfillSecretAnchors(getChatId());
                 nwstToast(`Anchors generated: ${r.filled} filled, ${r.skipped} already had anchors, ${r.failed} failed.`,
                     r.failed > 0 ? 'warning' : 'success');
@@ -4596,7 +4596,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             debugReviewParticipants.disabled = true;
 
             try {
-                const { reviewEventParticipants } = await import('../llm/batchScan.js?v=1.4.6');
+                const { reviewEventParticipants } = await import('../llm/batchScan.js?v=1.4.7');
                 const result = await reviewEventParticipants(chatId);
 
                 if (result.updated > 0) {
@@ -4635,7 +4635,7 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             if (!confirm) return;
 
             const chatId = getChatId();
-            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.6');
+            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.7');
             const allSecrets = getAllSecrets(chatId);
             if (!allSecrets || allSecrets.length === 0) {
                 nwstToast('No secrets found to update.', 'warning');
@@ -4664,9 +4664,9 @@ ${getHiddenIntentionsDebugReport(chatId)}`);
             }
 
             // Dynamic imports
-            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.6');
-            const { resolveProfile, generateWithProfile } = await import('../llm/connections.js?v=1.4.6');
-            const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js?v=1.4.6');
+            const { getAllSecrets, updateSecret } = await import('../data/notebook.js?v=1.4.7');
+            const { resolveProfile, generateWithProfile } = await import('../llm/connections.js?v=1.4.7');
+            const { LLM_TOKEN_BUDGETS } = await import('../llm/tokenBudgets.js?v=1.4.7');
             const secrets = getAllSecrets(chatId);
             if (!secrets || secrets.length === 0) {
                 nwstToast('No secrets found to evaluate.', 'warning');
@@ -4898,7 +4898,7 @@ Analyze each secret carefully. Consider:
             const dayOfYear = dayOfYearFor({ year, month, day }, calendarConfig);
 
             const seasonConfig = getSeasonConfig(chatId);
-            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.6');
+            const { computeSeason } = await import('../llm/dayAdvancement.js?v=1.4.7');
             const computedSeason = computeSeason(dayOfYear, seasonConfig);
 
             // Save immediately

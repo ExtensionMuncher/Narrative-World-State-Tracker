@@ -7,8 +7,8 @@
 // so different chats can have different protagonists without cross-contamination.
 // =============================================================================
 
-import { getChatData, setChatData } from './storage.js?v=1.4.6';
-import { getChatId } from '../utils.js?v=1.4.6';
+import { getChatData, setChatData } from './storage.js?v=1.4.7';
+import { getChatId } from '../utils.js?v=1.4.7';
 
 const DEFAULT_META = {
     userCharacterName: '',

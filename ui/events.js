@@ -12,19 +12,19 @@
 //   • Expanded body: description textarea, status selector, Save/Delete/⛶
 // =============================================================================
 
-import { getChatId, nwstToast } from '../index.js?v=1.4.6';
+import { getChatId, nwstToast } from '../index.js?v=1.4.7';
 import {
     getAllEvents,
     addEvent, updateEvent, deleteEvent, setEventStatus,
     getEventsGroupedByTier,
     promoteEventToSecret,
     removeEventWithSummary
-} from '../data/events.js?v=1.4.6';
-import { getAllSecrets } from '../data/notebook.js?v=1.4.6';
-import { getCurrentDay } from '../data/worldState.js?v=1.4.6';
-import { resolveSpecialDayCategory } from '../data/specialDays.js?v=1.4.6';
-import { regenerateAllEvents, regenerateTierEvents } from '../llm/eventGen.js?v=1.4.6';
-import { buildPendingEventsSectionHTML, refreshPendingEvents, wirePendingEvents } from './pendingEvents.js?v=1.4.6';
+} from '../data/events.js?v=1.4.7';
+import { getAllSecrets } from '../data/notebook.js?v=1.4.7';
+import { getCurrentDay } from '../data/worldState.js?v=1.4.7';
+import { resolveSpecialDayCategory } from '../data/specialDays.js?v=1.4.7';
+import { regenerateAllEvents, regenerateTierEvents } from '../llm/eventGen.js?v=1.4.7';
+import { buildPendingEventsSectionHTML, refreshPendingEvents, wirePendingEvents } from './pendingEvents.js?v=1.4.7';
 
 let pendingAddEventDraft = null;
 
